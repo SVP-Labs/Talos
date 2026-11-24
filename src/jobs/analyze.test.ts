@@ -122,6 +122,42 @@ describe('mutationReport', () => {
     expect((await mutationReport(ctx, broken)).result).toBe('failed');
   });
 
+  it("names a faulted mutation run's message in the detail, the report and the summary", async () => {
+    const ctx = await testContext(new FakeGitHub(), { phase: 'analyze' });
+    const reason = 'stryker exited 1 without a report:\n  Initial test run failed `x`  ';
+    const d = deps(
+      result([outcome('ts/mutation', [], { status: 'error', reason, component: 'web' })]),
+    );
+    expect(await mutationReport(ctx, d)).toEqual({
+      job: 'mutation-report',
+      result: 'failed',
+      detail:
+        '0 surviving mutant(s) in 0 file(s); 1 engine error(s): ts/mutation@web: ' +
+        'stryker exited 1 without a report: Initial test run failed `x`',
+    });
+    expect(JSON.parse(await readFile(join(ctx.workdir, MUTATION_FILE), 'utf8'))).toMatchObject({
+      faults: 1,
+      errors: [
+        {
+          check: 'ts/mutation@web',
+          reason: 'stryker exited 1 without a report: Initial test run failed `x`',
+        },
+      ],
+    });
+    expect(d.summaries[0]).toContain('### Engine errors (1)');
+    expect(d.summaries[0]).toContain(
+      "- **ts/mutation@web**: `stryker exited 1 without a report: Initial test run failed 'x'`",
+    );
+  });
+
+  it('clips each long message to one line of 200 characters', () => {
+    const reason = `${'0'.repeat(150)}\n${'1'.repeat(150)}`;
+    const [fault] = mutationSummary(
+      result([outcome('ts/mutation', [], { status: 'error', reason })]),
+    ).errors;
+    expect(fault?.reason).toBe(`${'0'.repeat(150)} ${'1'.repeat(48)}…`);
+  });
+
   it('lists every fault in the detail, the report and the summary', async () => {
     const ctx = await testContext(new FakeGitHub(), { phase: 'analyze' });
     const outcomes = Array.from({ length: 7 }, (_, i) =>
