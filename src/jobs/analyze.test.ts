@@ -122,6 +122,27 @@ describe('mutationReport', () => {
     expect((await mutationReport(ctx, broken)).result).toBe('failed');
   });
 
+  it('lists every fault in the detail, the report and the summary', async () => {
+    const ctx = await testContext(new FakeGitHub(), { phase: 'analyze' });
+    const outcomes = Array.from({ length: 7 }, (_, i) =>
+      outcome('ts/mutation', [], { status: 'error', reason: `fault ${i}`, component: `c${i}` }),
+    );
+    const d = deps(result(outcomes));
+    const listed = outcomes.map((_, i) => `ts/mutation@c${i}: fault ${i}`);
+    expect((await mutationReport(ctx, d)).detail).toBe(
+      `0 surviving mutant(s) in 0 file(s); 7 engine error(s): ${listed.join('; ')}`,
+    );
+    const written: unknown = JSON.parse(await readFile(join(ctx.workdir, MUTATION_FILE), 'utf8'));
+    expect(written).toMatchObject({
+      faults: 7,
+      errors: outcomes.map((_, i) => ({ check: `ts/mutation@c${i}`, reason: `fault ${i}` })),
+    });
+    expect(d.summaries[0]).toContain('### Engine errors (7)');
+    for (const [i] of outcomes.entries()) {
+      expect(d.summaries[0]).toContain(`- **ts/mutation@c${i}**: \`fault ${i}\``);
+    }
+  });
+
   it('masks a secret in the detail, the report and the summary', async () => {
     const ctx = await testContext(new FakeGitHub(), { phase: 'analyze' });
     const token = ['ghp', 'Q7x'.repeat(12)].join('_');
