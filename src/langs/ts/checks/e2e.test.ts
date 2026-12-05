@@ -55,6 +55,14 @@ const LOCATOR_BODY = `  walking-skeleton.spec.ts:4:1 › signs in and sees the i
         at helper (/home/runner/work/web/e2e/steps.ts:9:3)
 `;
 
+/** A JUnit report of one failed test, `t` in walking-skeleton.spec.ts. */
+function report(summary: string, body: string): string {
+  return (
+    `<testsuites><testsuite name="s"><testcase name="t" classname="walking-skeleton.spec.ts">` +
+    `<failure message="${summary}"><![CDATA[${body}]]></failure></testcase></testsuite></testsuites>`
+  );
+}
+
 function context(yml: string, files: readonly string[]) {
   const config = parseConfig(yml);
   const component = config.components[0];
@@ -135,6 +143,25 @@ describe('parseJunitFailures', () => {
     ]);
   });
 
+  it("places a failure at its spec's first frame rather than at the test", () => {
+    expect(parseJunitFailures(report('walking-skeleton.spec.ts:4:1 t', LOCATOR_BODY))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 22 }),
+    ]);
+  });
+
+  it('takes the line from the frame when the summary names no place', () => {
+    expect(parseJunitFailures(report('t', LOCATOR_BODY))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 22 }),
+    ]);
+  });
+
+  it("keeps the test's line when the first frame is in another file", () => {
+    const body = 'Error: boom\n  at helper (/w/e2e/steps.ts:9:3)\n';
+    expect(parseJunitFailures(report('walking-skeleton.spec.ts:4:1 t', body))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 4 }),
+    ]);
+  });
+
   it('reads a passing report as no failure', () => {
     expect(
       parseJunitFailures(
@@ -179,6 +206,14 @@ describe('failureFindings', () => {
           'The end-to-end test "fails on purpose" fails: Error: expect(received).toBe(expected) // Object.is equality',
         location: { file: 'e2e/home.spec.ts', line: 7 },
       },
+    ]);
+  });
+
+  it("puts the finding on the failing frame's line, not the spec's first", () => {
+    const ctx = context(yml, ['playwright.config.ts', 'e2e/walking-skeleton.spec.ts']);
+    const failed = parseJunitFailures(report('t', LOCATOR_BODY));
+    expect(failureFindings(ctx, suite, failed)).toMatchObject([
+      { location: { file: 'e2e/walking-skeleton.spec.ts', line: 22 } },
     ]);
   });
 
