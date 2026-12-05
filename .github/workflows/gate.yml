@@ -282,6 +282,29 @@ jobs:
           node ../talos-kit/bootstrap/launch.ts run --tiers "$TIERS" --os "$RUN_OS" \
             --range "$BASE..$HEAD" --side "$side" --config-from "$HEAD" \
             --out "$RUNNER_TEMP/talos-result/result-$INDEX.json"
+      # Playwright writes its traces and screenshots of failed tests under each config's output
+      # folder, test-results unless the config moves it; nothing else lets a failure that passes
+      # locally be diagnosed from CI.
+      - name: Look for end-to-end findings
+        id: e2e
+        if: ${{ steps.cached.outputs.cache-hit != 'true' }}
+        env:
+          INDEX: ${{ strategy.job-index }}
+        run: |
+          result="$RUNNER_TEMP/talos-result/result-$INDEX.json"
+          if jq -e 'any(.outcomes[]; .check == "ts/e2e" and (.findings | length) > 0)' "$result" >/dev/null; then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep Playwright's output
+        if: ${{ steps.e2e.outputs.found == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ matrix.os }}-${{ matrix.sha }}
+          path: |
+            repo/**/test-results/
+            !repo/**/node_modules/**
+          retention-days: 7
+          if-no-files-found: warn
       - name: Take the base run from the cache
         if: ${{ steps.cached.outputs.cache-hit == 'true' }}
         env:
