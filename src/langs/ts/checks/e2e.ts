@@ -91,16 +91,43 @@ function failureOf(entry: z.infer<typeof testcase>): { at: string; body: string 
   return { at: first.message ?? '', body: first['#text'] ?? first.message ?? '' };
 }
 
-/** The error line of the body, or its first line. */
+/** A stack frame, `at <file>:<line>:<col>` or `at <function> (<file>:<line>:<col>)`. */
+const FRAME = /^at (?:\S.*? \()?(.+):(\d+):\d+\)?$/;
+
+/**
+ * The error line of the body, or its first line, then the `Locator:` line and the first stack
+ * frame when the body has them: a test with many assertions of one kind fails with the same
+ * error line at each, and only these tell them apart.
+ */
 export function errorLine(body: string): string {
   const lines = body.split(/\r?\n/).map((line) => line.trim());
-  return lines.find((line) => line.startsWith('Error')) ?? lines.find(Boolean) ?? '';
+  const error = lines.find((line) => line.startsWith('Error')) ?? lines.find(Boolean) ?? '';
+  const locator = lines.find((line) => line.startsWith('Locator:'));
+  const frame = lines.find((line) => FRAME.test(line));
+  return [...new Set([error, locator, frame])].filter((line) => line !== undefined).join('\n');
+}
+
+/**
+ * The line of the body's first stack frame, when that frame is in `file` (a path relative to
+ * Playwright's test directory): there the assertion failed, while the summary gives where the
+ * test starts.
+ */
+function frameLine(body: string, file: string): string | undefined {
+  for (const raw of body.split(/\r?\n/)) {
+    const match = FRAME.exec(raw.trim());
+    if (match === null) continue;
+    const [, path = '', line] = match;
+    const normalised = path.replaceAll('\\', '/');
+    return normalised === file || normalised.endsWith(`/${file}`) ? line : undefined;
+  }
+  return undefined;
 }
 
 function failedCase(entry: z.infer<typeof testcase>): Failed[] {
   const failure = failureOf(entry);
   if (failure === undefined) return [];
-  const [, file = entry.classname, line] = AT.exec(failure.at.trim()) ?? [];
+  const [, file = entry.classname, at] = AT.exec(failure.at.trim()) ?? [];
+  const line = file === undefined ? at : (frameLine(failure.body, file) ?? at);
   return [
     {
       name: entry.name,

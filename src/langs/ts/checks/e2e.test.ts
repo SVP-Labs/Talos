@@ -31,6 +31,38 @@ const RECORDED = `<testsuites id="" name="" tests="2" failures="1" skipped="0" e
 </testsuite>
 </testsuites>`;
 
+/** A Playwright failure body for a locator that never showed, as the JUnit reporter writes it. */
+const LOCATOR_BODY = `  walking-skeleton.spec.ts:4:1 › signs in and sees the inbox ─────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  getByRole('heading', { name: 'Inbox' })
+    Expected: visible
+    Received: <element(s) not found>
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Inbox' })
+
+
+      21 |   await page.getByRole('button', { name: 'Sign in' }).click();
+    > 22 |   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+         |                                                              ^
+      23 | });
+
+        at /home/runner/work/web/e2e/walking-skeleton.spec.ts:22:62
+        at helper (/home/runner/work/web/e2e/steps.ts:9:3)
+`;
+
+/** A JUnit report of one failed test, `t` in walking-skeleton.spec.ts. */
+function report(summary: string, body: string): string {
+  return (
+    `<testsuites><testsuite name="s"><testcase name="t" classname="walking-skeleton.spec.ts">` +
+    `<failure message="${summary}"><![CDATA[${body}]]></failure></testcase></testsuite></testsuites>`
+  );
+}
+
 function context(yml: string, files: readonly string[]) {
   const config = parseConfig(yml);
   const component = config.components[0];
@@ -111,6 +143,25 @@ describe('parseJunitFailures', () => {
     ]);
   });
 
+  it("places a failure at its spec's first frame rather than at the test", () => {
+    expect(parseJunitFailures(report('walking-skeleton.spec.ts:4:1 t', LOCATOR_BODY))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 22 }),
+    ]);
+  });
+
+  it('takes the line from the frame when the summary names no place', () => {
+    expect(parseJunitFailures(report('t', LOCATOR_BODY))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 22 }),
+    ]);
+  });
+
+  it("keeps the test's line when the first frame is in another file", () => {
+    const body = 'Error: boom\n  at helper (/w/e2e/steps.ts:9:3)\n';
+    expect(parseJunitFailures(report('walking-skeleton.spec.ts:4:1 t', body))).toEqual([
+      expect.objectContaining({ file: 'walking-skeleton.spec.ts', line: 4 }),
+    ]);
+  });
+
   it('reads a passing report as no failure', () => {
     expect(
       parseJunitFailures(
@@ -122,6 +173,22 @@ describe('parseJunitFailures', () => {
   it('takes the error line, or else the first line', () => {
     expect(errorLine('  a › b\n\n  Error: boom\n')).toBe('Error: boom');
     expect(errorLine('\n timed out\n')).toBe('timed out');
+  });
+
+  it("adds the failing locator and the first frame to a Playwright failure's error line", () => {
+    expect(errorLine(LOCATOR_BODY)).toBe(
+      [
+        'Error: expect(locator).toBeVisible() failed',
+        "Locator:  getByRole('heading', { name: 'Inbox' })",
+        'at /home/runner/work/web/e2e/walking-skeleton.spec.ts:22:62',
+      ].join('\n'),
+    );
+  });
+
+  it('takes a frame that names its function', () => {
+    expect(errorLine('Error: boom\n  at fill (C:\\w\\e2e\\a.spec.ts:3:7)\n')).toBe(
+      'Error: boom\nat fill (C:\\w\\e2e\\a.spec.ts:3:7)',
+    );
   });
 });
 
@@ -139,6 +206,14 @@ describe('failureFindings', () => {
           'The end-to-end test "fails on purpose" fails: Error: expect(received).toBe(expected) // Object.is equality',
         location: { file: 'e2e/home.spec.ts', line: 7 },
       },
+    ]);
+  });
+
+  it("puts the finding on the failing frame's line, not the spec's first", () => {
+    const ctx = context(yml, ['playwright.config.ts', 'e2e/walking-skeleton.spec.ts']);
+    const failed = parseJunitFailures(report('t', LOCATOR_BODY));
+    expect(failureFindings(ctx, suite, failed)).toMatchObject([
+      { location: { file: 'e2e/walking-skeleton.spec.ts', line: 22 } },
     ]);
   });
 
