@@ -31,6 +31,30 @@ const RECORDED = `<testsuites id="" name="" tests="2" failures="1" skipped="0" e
 </testsuite>
 </testsuites>`;
 
+/** A Playwright failure body for a locator that never showed, as the JUnit reporter writes it. */
+const LOCATOR_BODY = `  walking-skeleton.spec.ts:4:1 › signs in and sees the inbox ─────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  getByRole('heading', { name: 'Inbox' })
+    Expected: visible
+    Received: <element(s) not found>
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Inbox' })
+
+
+      21 |   await page.getByRole('button', { name: 'Sign in' }).click();
+    > 22 |   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+         |                                                              ^
+      23 | });
+
+        at /home/runner/work/web/e2e/walking-skeleton.spec.ts:22:62
+        at helper (/home/runner/work/web/e2e/steps.ts:9:3)
+`;
+
 function context(yml: string, files: readonly string[]) {
   const config = parseConfig(yml);
   const component = config.components[0];
@@ -122,6 +146,22 @@ describe('parseJunitFailures', () => {
   it('takes the error line, or else the first line', () => {
     expect(errorLine('  a › b\n\n  Error: boom\n')).toBe('Error: boom');
     expect(errorLine('\n timed out\n')).toBe('timed out');
+  });
+
+  it("adds the failing locator and the first frame to a Playwright failure's error line", () => {
+    expect(errorLine(LOCATOR_BODY)).toBe(
+      [
+        'Error: expect(locator).toBeVisible() failed',
+        "Locator:  getByRole('heading', { name: 'Inbox' })",
+        'at /home/runner/work/web/e2e/walking-skeleton.spec.ts:22:62',
+      ].join('\n'),
+    );
+  });
+
+  it('takes a frame that names its function', () => {
+    expect(errorLine('Error: boom\n  at fill (C:\\w\\e2e\\a.spec.ts:3:7)\n')).toBe(
+      'Error: boom\nat fill (C:\\w\\e2e\\a.spec.ts:3:7)',
+    );
   });
 });
 
