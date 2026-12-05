@@ -107,10 +107,27 @@ export function errorLine(body: string): string {
   return [...new Set([error, locator, frame])].filter((line) => line !== undefined).join('\n');
 }
 
+/**
+ * The line of the body's first stack frame, when that frame is in `file` (a path relative to
+ * Playwright's test directory): there the assertion failed, while the summary gives where the
+ * test starts.
+ */
+function frameLine(body: string, file: string): string | undefined {
+  for (const raw of body.split(/\r?\n/)) {
+    const match = FRAME.exec(raw.trim());
+    if (match === null) continue;
+    const [, path = '', line] = match;
+    const normalised = path.replaceAll('\\', '/');
+    return normalised === file || normalised.endsWith(`/${file}`) ? line : undefined;
+  }
+  return undefined;
+}
+
 function failedCase(entry: z.infer<typeof testcase>): Failed[] {
   const failure = failureOf(entry);
   if (failure === undefined) return [];
-  const [, file = entry.classname, line] = AT.exec(failure.at.trim()) ?? [];
+  const [, file = entry.classname, at] = AT.exec(failure.at.trim()) ?? [];
+  const line = file === undefined ? at : (frameLine(failure.body, file) ?? at);
   return [
     {
       name: entry.name,
