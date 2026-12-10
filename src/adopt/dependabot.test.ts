@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import picomatch from 'picomatch';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { dependabotYml, ecosystems, fixturePaths, parseDefaults } from './dependabot.js';
@@ -67,9 +68,28 @@ describe('dependabotYml', () => {
           directories: ['/'],
           schedule: { interval: 'weekly' },
           cooldown: { 'default-days': 1 },
+          'exclude-paths': ['.github/workflows/talos.yml'],
         },
       ],
     });
+  });
+
+  it("leaves the caller's pins to Talos and watches every other workflow", () => {
+    const made = dependabotYml(undefined, present, DEFAULTS, ['test-projects/**']) ?? '';
+    const parsed = parse(made) as { updates: Record<string, unknown>[] };
+    const [npm, actions] = parsed.updates;
+    expect(npm?.['exclude-paths']).toEqual(['test-projects/**']);
+    expect(actions).toMatchObject({
+      directories: ['/'],
+      'exclude-paths': ['test-projects/**', '.github/workflows/talos.yml'],
+    });
+    const excluded = picomatch((actions?.['exclude-paths'] as string[] | undefined) ?? [], {
+      dot: true,
+    });
+    expect(excluded('.github/workflows/talos.yml')).toBe(true);
+    for (const other of ['.github/workflows/ci.yml', '.github/workflows/talos-e2e.yml']) {
+      expect(excluded(other)).toBe(false);
+    }
   });
 
   it('keeps existing entries and comments, adding the cooldown and missing ecosystems', () => {
