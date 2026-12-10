@@ -105,4 +105,23 @@ describe('kitFiles', () => {
         '      - test-projects/**\n      - .github/workflows/talos.yml\n',
     );
   });
+
+  it("adds the caller's exclusion to an existing Dependabot file, and only once", () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' +
+      '    schedule: { interval: daily }\n    cooldown: { default-days: 2 }\n' +
+      '    exclude-paths: [.github/workflows/old.yml]\n' +
+      '  - package-ecosystem: npm\n    directory: /\n    cooldown: { default-days: 1 }\n';
+    const texts: Record<string, string> = { '.github/dependabot.yml': existing };
+    const first = startDraft(Object.keys(texts), (path) => texts[path]);
+    kitFiles(first, CONFIG, assets, false);
+    const updated = first.read('.github/dependabot.yml') ?? '';
+    expect(updated).toContain(
+      'exclude-paths: [ .github/workflows/old.yml, .github/workflows/talos.yml ]',
+    );
+    expect(updated).toContain('cooldown: { default-days: 2 }');
+    const second = startDraft(['.github/dependabot.yml'], () => updated);
+    kitFiles(second, CONFIG, assets, false);
+    expect(second.done().write.map((f) => f.path)).not.toContain('.github/dependabot.yml');
+  });
 });
