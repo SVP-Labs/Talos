@@ -99,6 +99,32 @@ describe('buildPrompt', () => {
     expect(bump.user).toContain('GitHub reports its author as `dependabot[bot]`.');
   });
 
+  it.each(['SvenPGH', 'renovate[bot]', 'github-actions[bot]', undefined])(
+    'gives a PR by %s the usual prompt apart from the author line',
+    (author) => {
+      const usual = buildPrompt(INPUT);
+      const theirs = buildPrompt({ ...INPUT, pull: { ...INPUT.pull, author } });
+      const line = (who: string | undefined) =>
+        who === undefined
+          ? 'GitHub reports no author for it.\n'
+          : `GitHub reports its author as \`${who}\`.\n`;
+      expect(theirs.system).toBe(usual.system);
+      expect(theirs.system).toBe(
+        [
+          INPUT.rubric,
+          '## ENGINEERING.md',
+          fence(INPUT.engineering, 'markdown'),
+          "## The repository's CLAUDE.md, from its default branch",
+          fence(INPUT.claudeMd ?? '', 'markdown'),
+        ].join('\n\n'),
+      );
+      expect(theirs.user).toContain(line(author));
+      expect(theirs.user.replace(line(author), '')).toBe(
+        usual.user.replace(line(INPUT.pull.author), ''),
+      );
+    },
+  );
+
   it('counts a lock file and names a file with no diff, instead of showing them', () => {
     const { user } = buildPrompt(INPUT);
     expect(user).toContain(
