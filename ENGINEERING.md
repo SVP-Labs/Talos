@@ -125,8 +125,9 @@ loop, step by step, is [docs/agents.md](docs/agents.md).
   the change orphaned anything. Remove what is unused inside the ticket's scope; for what is
   outside it, file a `debt/dead-code` issue and link it.
 - **Dependabot** is exempt from the ticket rules, by its account alone; every other check
-  applies, and its PRs need the owner because they touch manifests (C11). Its cooldown is one
-  day, and security updates skip it.
+  applies, and its PRs need the owner because they touch manifests (C11). The reviewer judges
+  its PRs as dependency bumps: only manifests and lock files change, and every manifest change
+  is one the PR describes. Its cooldown is one day, and security updates skip it.
 - **Never:** commit to `main`, commit a secret, commit build output (generated bases, and the
   generated or vendored code `exclude` names, are the only generated files in a repository),
   edit CI or a check to pass, weaken or skip a test, or rewrite a ready PR's history except to
