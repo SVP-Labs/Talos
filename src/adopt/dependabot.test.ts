@@ -3,6 +3,7 @@ import picomatch from 'picomatch';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { dependabotYml, ecosystems, fixturePaths, parseDefaults } from './dependabot.js';
+import { dependabotGaps } from '../checks/supply/dependabot.js';
 import { assetsDir } from '../version/self.js';
 
 const DEFAULTS = parseDefaults('schedule: { interval: weekly }\ncooldown: { default-days: 1 }\n');
@@ -235,6 +236,26 @@ describe('holding and fixtures', () => {
       'test-projects/**',
       'tests/testdata/**',
     ]);
+  });
+});
+
+describe('what the checks make of it', () => {
+  const present = [
+    { ecosystem: 'npm', directories: ['/'] },
+    { ecosystem: 'github-actions', directories: ['/'] },
+  ];
+
+  it('leaves supply/dependabot nothing to report, fresh or rerun', async () => {
+    const defaults = parseDefaults(
+      await readFile(new URL('dependabot/update.yml', assetsDir()), 'utf8'),
+    );
+    const made = dependabotYml(undefined, present, defaults, ['test-projects/**']) ?? '';
+    expect(dependabotGaps(made, present)).toEqual([]);
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' +
+      '    schedule: { interval: daily }\n    exclude-paths: [docs/**]\n';
+    const rerun = dependabotYml(existing, present, defaults, ['test-projects/**']) ?? '';
+    expect(dependabotGaps(rerun, present)).toEqual([]);
   });
 });
 
