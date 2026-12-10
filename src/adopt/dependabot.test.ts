@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import picomatch from 'picomatch';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { dependabotYml, ecosystems, fixturePaths, parseDefaults } from './dependabot.js';
+import { dependabotGaps } from '../checks/supply/dependabot.js';
 import { assetsDir } from '../version/self.js';
 
 const DEFAULTS = parseDefaults('schedule: { interval: weekly }\ncooldown: { default-days: 1 }\n');
@@ -67,9 +69,28 @@ describe('dependabotYml', () => {
           directories: ['/'],
           schedule: { interval: 'weekly' },
           cooldown: { 'default-days': 1 },
+          'exclude-paths': ['.github/workflows/talos.yml'],
         },
       ],
     });
+  });
+
+  it("leaves the caller's pins to Talos and watches every other workflow", () => {
+    const made = dependabotYml(undefined, present, DEFAULTS, ['test-projects/**']) ?? '';
+    const parsed = parse(made) as { updates: Record<string, unknown>[] };
+    const [npm, actions] = parsed.updates;
+    expect(npm?.['exclude-paths']).toEqual(['test-projects/**']);
+    expect(actions).toMatchObject({
+      directories: ['/'],
+      'exclude-paths': ['test-projects/**', '.github/workflows/talos.yml'],
+    });
+    const excluded = picomatch((actions?.['exclude-paths'] as string[] | undefined) ?? [], {
+      dot: true,
+    });
+    expect(excluded('.github/workflows/talos.yml')).toBe(true);
+    for (const other of ['.github/workflows/ci.yml', '.github/workflows/talos-e2e.yml']) {
+      expect(excluded(other)).toBe(false);
+    }
   });
 
   it('keeps existing entries and comments, adding the cooldown and missing ecosystems', () => {
@@ -107,6 +128,53 @@ describe('dependabotYml', () => {
       'just text',
     ]);
     expect(dependabotYml(fresh(), present, DEFAULTS)).toBeUndefined();
+  });
+
+  it('adds the caller to an existing github-actions entry, keeping what it sets', () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions # workflows\n' +
+      '    directory: /\n    schedule: { interval: daily }\n    cooldown: { default-days: 3 }\n' +
+      '    labels: [deps]\n    groups:\n      actions: { patterns: ["*"] }\n' +
+      '    exclude-paths:\n      - .github/workflows/legacy.yml\n' +
+      '  - package-ecosystem: npm\n    directory: /\n    cooldown: { default-days: 1 }\n';
+    const out = dependabotYml(existing, present, DEFAULTS, ['test-projects/**']) ?? '';
+    expect(out).toContain('# workflows');
+    expect(parse(out)).toEqual({
+      version: 2,
+      updates: [
+        {
+          'package-ecosystem': 'github-actions',
+          directory: '/',
+          schedule: { interval: 'daily' },
+          cooldown: { 'default-days': 3 },
+          labels: ['deps'],
+          groups: { actions: { patterns: ['*'] } },
+          'exclude-paths': [
+            '.github/workflows/legacy.yml',
+            'test-projects/**',
+            '.github/workflows/talos.yml',
+          ],
+        },
+        {
+          'package-ecosystem': 'npm',
+          directory: '/',
+          cooldown: { 'default-days': 1 },
+          'exclude-paths': ['test-projects/**'],
+        },
+      ],
+    });
+    expect(dependabotYml(out, present, DEFAULTS, ['test-projects/**'])).toBeUndefined();
+  });
+
+  it('adds the caller to a github-actions entry without exclusions, once', () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' +
+      '    cooldown: { default-days: 1 }\n';
+    const out = dependabotYml(existing, present.slice(1), DEFAULTS) ?? '';
+    expect(parse(out)).toMatchObject({
+      updates: [{ 'exclude-paths': ['.github/workflows/talos.yml'] }],
+    });
+    expect(dependabotYml(out, present.slice(1), DEFAULTS)).toBeUndefined();
   });
 
   it('replaces a file without an updates list', () => {
@@ -168,6 +236,26 @@ describe('holding and fixtures', () => {
       'test-projects/**',
       'tests/testdata/**',
     ]);
+  });
+});
+
+describe('what the checks make of it', () => {
+  const present = [
+    { ecosystem: 'npm', directories: ['/'] },
+    { ecosystem: 'github-actions', directories: ['/'] },
+  ];
+
+  it('leaves supply/dependabot nothing to report, fresh or rerun', async () => {
+    const defaults = parseDefaults(
+      await readFile(new URL('dependabot/update.yml', assetsDir()), 'utf8'),
+    );
+    const made = dependabotYml(undefined, present, defaults, ['test-projects/**']) ?? '';
+    expect(dependabotGaps(made, present)).toEqual([]);
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' +
+      '    schedule: { interval: daily }\n    exclude-paths: [docs/**]\n';
+    const rerun = dependabotYml(existing, present, defaults, ['test-projects/**']) ?? '';
+    expect(dependabotGaps(rerun, present)).toEqual([]);
   });
 });
 

@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { isMap, isScalar, isSeq, parse, parseDocument, stringify, type YAMLMap } from 'yaml';
 import { z } from 'zod';
 import type { Component } from '../core/check.js';
+import { CALLER_PATH } from '../govern/state.js';
 
 /**
  * `.github/dependabot.yml`: an update entry for every ecosystem the repository has, each held by
@@ -114,17 +115,32 @@ export function fixturePaths(files: readonly string[]): string[] {
   return [...new Set(folders)].sort((a, b) => a.localeCompare(b)).map((folder) => `${folder}/**`);
 }
 
+/**
+ * Files an ecosystem's entry leaves alone besides the fixtures. Govern writes the caller and pins
+ * every action in it; only a Talos release moves those pins. Patterns are relative to the entry's
+ * directory, which is `/` for `github-actions`.
+ */
+const GOVERNED: Readonly<Record<string, readonly string[] | undefined>> = {
+  'github-actions': [CALLER_PATH],
+};
+
+/** The paths an entry for the ecosystem excludes: the fixtures, then what govern pins. */
+function exclusions(ecosystem: string, fixtures: readonly string[]): string[] {
+  return [...fixtures, ...(GOVERNED[ecosystem] ?? [])];
+}
+
 function entry(
   ecosystem: Ecosystem,
   defaults: UpdateDefaults,
-  excluded: readonly string[],
+  fixtures: readonly string[],
 ): Record<string, unknown> {
+  const excluded = exclusions(ecosystem.ecosystem, fixtures);
   return {
     'package-ecosystem': ecosystem.ecosystem,
     directories: [...ecosystem.directories],
     schedule: { ...defaults.schedule },
     cooldown: { ...defaults.cooldown },
-    ...(excluded.length === 0 ? {} : { 'exclude-paths': [...excluded] }),
+    ...(excluded.length === 0 ? {} : { 'exclude-paths': excluded }),
   };
 }
 
@@ -164,8 +180,11 @@ function holdEntry(item: YAMLMap, defaults: UpdateDefaults): boolean {
   return cooldown.delete('exclude') || changed;
 }
 
-/** Leaves the fixtures out of an entry's scan; `true` when it lacked one of them. */
-function excludeFixtures(item: YAMLMap, excluded: readonly string[]): boolean {
+/**
+ * Leaves the paths out of an entry's scan, after the exclusions it has; `true` when it lacked one
+ * of them.
+ */
+function exclude(item: YAMLMap, excluded: readonly string[]): boolean {
   if (excluded.length === 0) return false;
   const current = item.get('exclude-paths', true);
   if (current === undefined) {
@@ -181,7 +200,8 @@ function excludeFixtures(item: YAMLMap, excluded: readonly string[]): boolean {
 
 /**
  * The file's new text, or `undefined` when it is right already. An existing file keeps its
- * entries; each is held a day and leaves the fixtures out, and missing ecosystems are added.
+ * entries and their settings; each is held a day and leaves the fixtures and what govern pins out,
+ * and missing ecosystems are added.
  */
 export function dependabotYml(
   existing: string | undefined,
@@ -197,9 +217,10 @@ export function dependabotYml(
   const configured = new Set<string>();
   for (const item of updates.items) {
     if (!isMap(item)) continue;
-    configured.add(String(item.get('package-ecosystem')));
+    const ecosystem = String(item.get('package-ecosystem'));
+    configured.add(ecosystem);
     changed = holdEntry(item, defaults) || changed;
-    changed = excludeFixtures(item, excluded) || changed;
+    changed = exclude(item, exclusions(ecosystem, excluded)) || changed;
   }
   for (const ecosystem of present.filter((e) => !configured.has(e.ecosystem))) {
     updates.add(doc.createNode(entry(ecosystem, defaults, excluded)));
