@@ -79,6 +79,26 @@ describe('buildPrompt', () => {
     );
   });
 
+  it("asks for a dependency bump's judgement on Dependabot's PR", () => {
+    const bump = buildPrompt({
+      ...INPUT,
+      pull: { ...INPUT.pull, author: 'dependabot[bot]' },
+      issue: undefined,
+    });
+    const rubricEnd = bump.system.indexOf('## A dependency bump');
+    expect(rubricEnd).toBeGreaterThan(bump.system.indexOf('Answer with JSON.'));
+    expect(rubricEnd).toBeLessThan(bump.system.indexOf('## ENGINEERING.md'));
+    expect(bump.system).toContain('judge it as a dependency bump');
+    expect(bump.system).toContain(
+      'never report a missing issue,\nacceptance criteria, Affected areas or PR-body sections',
+    );
+    expect(bump.system).toContain(
+      'Every file the diff touches is a dependency manifest or\n   a lock file. Any other change is a finding.',
+    );
+    expect(bump.system).toContain('A manifest change the PR does\n   not describe is a finding.');
+    expect(bump.user).toContain('GitHub reports its author as `dependabot[bot]`.');
+  });
+
   it('counts a lock file and names a file with no diff, instead of showing them', () => {
     const { user } = buildPrompt(INPUT);
     expect(user).toContain(
