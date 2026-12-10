@@ -180,8 +180,11 @@ function holdEntry(item: YAMLMap, defaults: UpdateDefaults): boolean {
   return cooldown.delete('exclude') || changed;
 }
 
-/** Leaves the fixtures out of an entry's scan; `true` when it lacked one of them. */
-function excludeFixtures(item: YAMLMap, excluded: readonly string[]): boolean {
+/**
+ * Leaves the paths out of an entry's scan, after the exclusions it has; `true` when it lacked one
+ * of them.
+ */
+function exclude(item: YAMLMap, excluded: readonly string[]): boolean {
   if (excluded.length === 0) return false;
   const current = item.get('exclude-paths', true);
   if (current === undefined) {
@@ -197,7 +200,8 @@ function excludeFixtures(item: YAMLMap, excluded: readonly string[]): boolean {
 
 /**
  * The file's new text, or `undefined` when it is right already. An existing file keeps its
- * entries; each is held a day and leaves the fixtures out, and missing ecosystems are added.
+ * entries and their settings; each is held a day and leaves the fixtures and what govern pins out,
+ * and missing ecosystems are added.
  */
 export function dependabotYml(
   existing: string | undefined,
@@ -213,9 +217,10 @@ export function dependabotYml(
   const configured = new Set<string>();
   for (const item of updates.items) {
     if (!isMap(item)) continue;
-    configured.add(String(item.get('package-ecosystem')));
+    const ecosystem = String(item.get('package-ecosystem'));
+    configured.add(ecosystem);
     changed = holdEntry(item, defaults) || changed;
-    changed = excludeFixtures(item, excluded) || changed;
+    changed = exclude(item, exclusions(ecosystem, excluded)) || changed;
   }
   for (const ecosystem of present.filter((e) => !configured.has(e.ecosystem))) {
     updates.add(doc.createNode(entry(ecosystem, defaults, excluded)));
