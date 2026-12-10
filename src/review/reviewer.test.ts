@@ -11,9 +11,11 @@ import {
   type ReviewerRun,
   requestedRounds,
   reviewOfHead,
+  runReviewer,
   waitsForPerson,
 } from './reviewer.js';
 import { HEAD } from './test/fake.js';
+import { APPROVE, debtScenario, deps, fakeModel } from './test/scenario.js';
 import type { IssueEvent, Pull, PullFile, Review } from './types.js';
 import { github } from '../github/api.js';
 import { identities } from '../github/identities.js';
@@ -246,6 +248,15 @@ describe('notToReview', () => {
       kind: 'needs-human',
     });
     expect(waitsForPerson({ pull: pull(), issue: ISSUE })).toBe(false);
+  });
+});
+
+describe('runReviewer', () => {
+  it("names the PR's author in the prompt, as GitHub reports the login", async () => {
+    const model = fakeModel(APPROVE);
+    const run = await runReviewer(debtScenario().client(), facts(), deps(model));
+    expect(run.kind).toBe('reviewed');
+    expect(model.prompts[0]?.user).toContain(`GitHub reports its author as \`${WHO.thea}\`.`);
   });
 });
 
