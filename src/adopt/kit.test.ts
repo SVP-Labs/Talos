@@ -99,5 +99,10 @@ describe('kitFiles', () => {
     expect(draft.read('.github/dependabot.yml')).toContain(
       'exclude-paths:\n      - test-projects/**',
     );
+    expect(draft.read('.github/dependabot.yml')).toContain(
+      'package-ecosystem: github-actions\n    directories:\n      - /\n    schedule:\n' +
+        '      interval: weekly\n    cooldown:\n      default-days: 1\n    exclude-paths:\n' +
+        '      - test-projects/**\n      - .github/workflows/talos.yml\n',
+    );
   });
 });
