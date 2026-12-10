@@ -129,6 +129,53 @@ describe('dependabotYml', () => {
     expect(dependabotYml(fresh(), present, DEFAULTS)).toBeUndefined();
   });
 
+  it('adds the caller to an existing github-actions entry, keeping what it sets', () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions # workflows\n' +
+      '    directory: /\n    schedule: { interval: daily }\n    cooldown: { default-days: 3 }\n' +
+      '    labels: [deps]\n    groups:\n      actions: { patterns: ["*"] }\n' +
+      '    exclude-paths:\n      - .github/workflows/legacy.yml\n' +
+      '  - package-ecosystem: npm\n    directory: /\n    cooldown: { default-days: 1 }\n';
+    const out = dependabotYml(existing, present, DEFAULTS, ['test-projects/**']) ?? '';
+    expect(out).toContain('# workflows');
+    expect(parse(out)).toEqual({
+      version: 2,
+      updates: [
+        {
+          'package-ecosystem': 'github-actions',
+          directory: '/',
+          schedule: { interval: 'daily' },
+          cooldown: { 'default-days': 3 },
+          labels: ['deps'],
+          groups: { actions: { patterns: ['*'] } },
+          'exclude-paths': [
+            '.github/workflows/legacy.yml',
+            'test-projects/**',
+            '.github/workflows/talos.yml',
+          ],
+        },
+        {
+          'package-ecosystem': 'npm',
+          directory: '/',
+          cooldown: { 'default-days': 1 },
+          'exclude-paths': ['test-projects/**'],
+        },
+      ],
+    });
+    expect(dependabotYml(out, present, DEFAULTS, ['test-projects/**'])).toBeUndefined();
+  });
+
+  it('adds the caller to a github-actions entry without exclusions, once', () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' +
+      '    cooldown: { default-days: 1 }\n';
+    const out = dependabotYml(existing, present.slice(1), DEFAULTS) ?? '';
+    expect(parse(out)).toMatchObject({
+      updates: [{ 'exclude-paths': ['.github/workflows/talos.yml'] }],
+    });
+    expect(dependabotYml(out, present.slice(1), DEFAULTS)).toBeUndefined();
+  });
+
   it('replaces a file without an updates list', () => {
     expect(parse(dependabotYml('version: 2\n', present, DEFAULTS) ?? '')).toMatchObject({
       version: 2,
