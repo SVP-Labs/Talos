@@ -258,6 +258,13 @@ describe('runReviewer', () => {
     expect(run.kind).toBe('reviewed');
     expect(model.prompts[0]?.user).toContain(`GitHub reports its author as \`${WHO.thea}\`.`);
   });
+
+  it("asks for a dependency bump's judgement on Dependabot's PR", async () => {
+    const model = fakeModel(APPROVE);
+    const bump = facts({ pull: pull({ author: 'dependabot[bot]', association: 'NONE' }) });
+    await runReviewer(debtScenario().client(), bump, deps(model));
+    expect(model.prompts[0]?.system).toContain('judge it as a dependency bump');
+  });
 });
 
 function changed(path: string, patch: string | undefined, status = 'modified'): PullFile {
