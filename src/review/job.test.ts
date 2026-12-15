@@ -681,6 +681,36 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(String(submitted(fake)[1]?.body)).toMatch(/^talos-review\/1 verdict=APPROVE round=2 /);
     expect(lastCheck(fake).conclusion).toBe('success');
   });
+
+  it.each([
+    ['an approval by the owner', () => undefined, person(OWNER), 'OWNER'],
+    ['a reply by anyone else', (f, id) => f.comment(PR, person('helper'), 'No.', id), app(THEA)],
+    ["the reviewer's own reply", (f, id) => f.comment(PR, app(REVIEWER), 'Also.', id), app(THEA)],
+    ['a comment replying to nothing', (f) => f.comment(PR, app(THEA), 'Hm.'), app(THEA)],
+    [
+      'a reply in a thread the reviewer did not start',
+      (f) => f.comment(PR, app(THEA), 'Yes.', f.comment(PR, person(OWNER), 'Why?').id),
+      person(OWNER),
+      'OWNER',
+    ],
+  ] as [string, (f: FakePrGitHub, id: number) => unknown, FakeUser, string?][])(
+    'never looks again on %s',
+    async (_, act, user, association = 'NONE') => {
+      const fake = debtScenario();
+      act(fake, await requested(fake));
+      const { model, outcomes } = await runOn(fake, user, association);
+      expect(model.prompts).toEqual([]);
+      expect(outcomes[0]?.detail).toBe('it already reviewed the head');
+    },
+  );
+
+  it('never looks again on an edit of the body or title', async () => {
+    const fake = debtScenario();
+    await requested(fake);
+    const model = fakeModel(APPROVE);
+    await reviewJobWith(jobContext(fake, { payload: pullPayload('edited') }), deps(model));
+    expect(model.prompts).toEqual([]);
+  });
 });
 
 describe('reviewJob on a merge group', () => {

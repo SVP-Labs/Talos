@@ -294,6 +294,14 @@ describe('answeredFindings', () => {
     ];
     expect(threads([{ ...request, id: 7 }], comments)).toEqual([[1, [3, 4]]]);
   });
+
+  it('finds none unless its latest review of the head requests changes', () => {
+    const comments = [comment(1, REVIEWER), comment(2, WHO.thea, { replyTo: 1 })];
+    expect(threads([request], comments)).toEqual([]);
+    expect(threads([{ ...request, id: 7, commitId: OLD }], comments)).toEqual([]);
+    expect(threads([{ ...request, id: 7 }, review({ id: 9 })], comments)).toEqual([]);
+    expect(threads([{ ...request, id: 7, state: 'DISMISSED' }], comments)).toEqual([]);
+  });
 });
 
 describe('runReviewer', () => {
