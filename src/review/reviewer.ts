@@ -4,7 +4,7 @@ import { defused, type Finding, parseHeader, reviewBody, type Verdict } from './
 import { fileChange } from './integrity.js';
 import type { ModelResult, ReviewModel } from './model.js';
 import { buildPrompt, LIMITS, oversize, type PromptInput, readable } from './prompt.js';
-import type { Pull, PullFile, Review } from './types.js';
+import type { Pull, PullFile, Review, ThreadComment } from './types.js';
 import { type GitHub, GitHubError } from '../github/api.js';
 import { readFileAt } from '../github/contents.js';
 import { DEPENDABOT, type Identities, sameLogin } from '../github/identities.js';
@@ -14,8 +14,9 @@ import type { Issue } from '../ticket/schemas.js';
 import { isTrusted } from '../ticket/trust.js';
 
 /**
- * The reviewer's AI review, where agents are on: once per head commit, at most five rounds of
- * REQUEST_CHANGES on a PR; a sixth would-be request labels the work `needs-human` instead.
+ * The reviewer's AI review, where agents are on: once per head commit, and once more on the same
+ * head when its findings there get a reply; at most five rounds of REQUEST_CHANGES on a PR, and a
+ * sixth would-be request labels the work `needs-human` instead.
  */
 
 const NEEDS_HUMAN = 'needs-human';
@@ -40,6 +41,8 @@ export type ReviewerFacts = {
   readonly pull: Pull;
   readonly files: readonly PullFile[];
   readonly reviews: readonly Review[];
+  /** The PR's inline review comments: the reviewer's findings and the replies to them. */
+  readonly comments: readonly ThreadComment[];
   /** The one issue the PR closes in this repository, when it closes exactly one. */
   readonly issue: Issue | undefined;
 };
@@ -104,18 +107,49 @@ function stateOfReview(review: Review, requested: number): ReviewerState {
   return { kind: 'waiting', reason: 'it left no verdict on the head' };
 }
 
-/** Where the reviewer stands on the head, from its reviews and this run's outcome. */
+/**
+ * Where the reviewer stands on the head, from its reviews and this run's outcome. A run that
+ * looked at a head it had reviewed before, and left no review, outranks that earlier review.
+ */
 export function reviewerState(input: StateInput): ReviewerState {
   if (!input.agentsOn) return { kind: 'off' };
+  const { run } = input;
+  if (run?.kind === 'needs-human') return { kind: 'needs-human' };
+  if (run?.kind === 'no-verdict') return { kind: 'no-verdict', reason: run.reason };
   const review = reviewOfHead(input.reviews, input.reviewer, input.head);
   if (review !== undefined) {
     return stateOfReview(review, requestedRounds(input.reviews, input.reviewer));
   }
-  const { run } = input;
-  if (run?.kind === 'needs-human' || input.waitsForPerson) return { kind: 'needs-human' };
-  if (run?.kind === 'no-verdict') return { kind: 'no-verdict', reason: run.reason };
+  if (input.waitsForPerson) return { kind: 'needs-human' };
   if (run?.kind === 'skipped') return { kind: 'waiting', reason: run.reason };
   return { kind: 'waiting', reason: 'it has not reviewed the head yet' };
+}
+
+export type AnsweredFinding = {
+  readonly finding: ThreadComment;
+  readonly replies: readonly ThreadComment[];
+};
+
+/**
+ * The reviewer's findings that the PR's author or the owner replied to, when its latest review
+ * of the head requests changes. Its next review of the head supersedes them, so a reply counts
+ * once: replies to an earlier review's findings never start another look.
+ */
+export function answeredFindings(
+  facts: Pick<ReviewerFacts, 'pull' | 'who' | 'reviews' | 'comments'>,
+): AnsweredFinding[] {
+  const { pull, who, comments } = facts;
+  const review = reviewOfHead(facts.reviews, who.reviewer, pull.headSha);
+  if (review?.state !== 'CHANGES_REQUESTED' || review.id === undefined) return [];
+  const findings = comments.filter(
+    (c) => c.reviewId === review.id && c.replyTo === undefined && sameLogin(c.author, who.reviewer),
+  );
+  const answers = (c: ThreadComment) =>
+    sameLogin(c.author, pull.author) || sameLogin(c.author, who.owner);
+  return findings.flatMap((finding) => {
+    const replies = comments.filter((c) => c.replyTo === finding.id && answers(c));
+    return replies.length === 0 ? [] : [{ finding, replies }];
+  });
 }
 
 /** Why the reviewer doesn't review now, or `undefined` when it should. */
@@ -126,7 +160,10 @@ export function notToReview(facts: ReviewerFacts): ReviewerRun | undefined {
   if (pull.draft) {
     return { kind: 'skipped', reason: 'the PR is a draft; the review starts when it is ready' };
   }
-  if (reviewOfHead(facts.reviews, who.reviewer, pull.headSha) !== undefined) {
+  if (
+    reviewOfHead(facts.reviews, who.reviewer, pull.headSha) !== undefined &&
+    answeredFindings(facts).length === 0
+  ) {
     return { kind: 'skipped', reason: 'it already reviewed the head' };
   }
   if (waitsForPerson(facts)) return { kind: 'needs-human' };

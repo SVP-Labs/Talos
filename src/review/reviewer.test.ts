@@ -3,6 +3,7 @@ import { decide } from './conditions.js';
 import { closingIssues, lastMove, repoProperties } from './github.js';
 import { checkFields, checkSummary, errorFields, reviewerOutcome } from './report.js';
 import {
+  answeredFindings,
   diffLines,
   inlineComments,
   notToReview,
@@ -16,7 +17,7 @@ import {
 } from './reviewer.js';
 import { HEAD } from './test/fake.js';
 import { APPROVE, debtScenario, deps, fakeModel } from './test/scenario.js';
-import type { IssueEvent, Pull, PullFile, Review } from './types.js';
+import type { IssueEvent, Pull, PullFile, Review, ThreadComment } from './types.js';
 import { github } from '../github/api.js';
 import { identities } from '../github/identities.js';
 
@@ -120,6 +121,14 @@ describe('reviewerState', () => {
     });
   });
 
+  it('lets a run that left no review outrank its earlier review of the head', () => {
+    expect(state([changes(5, HEAD)], { kind: 'needs-human' })).toEqual({ kind: 'needs-human' });
+    expect(state([changes(1, HEAD)], { kind: 'no-verdict', reason: 'x' })).toEqual({
+      kind: 'no-verdict',
+      reason: 'x',
+    });
+  });
+
   it('lets an approval of the head stand over a needs-human label', () => {
     expect(state([review()], undefined, true)).toEqual({ kind: 'approved', round: 1 });
   });
@@ -188,6 +197,7 @@ function facts(overrides: Partial<ReviewerFacts> = {}): ReviewerFacts {
     pull: pull(),
     files: [],
     reviews: [],
+    comments: [],
     issue: undefined,
     ...overrides,
   };
@@ -248,6 +258,41 @@ describe('notToReview', () => {
       kind: 'needs-human',
     });
     expect(waitsForPerson({ pull: pull(), issue: ISSUE })).toBe(false);
+  });
+});
+
+describe('answeredFindings', () => {
+  const comment = (id: number, author: string, more: Partial<ThreadComment> = {}) => ({
+    id,
+    reviewId: 7,
+    replyTo: undefined,
+    author,
+    path: 'src/a.ts',
+    line: 2,
+    body: `comment ${String(id)}`,
+    ...more,
+  });
+  const request = changes(1, HEAD);
+  const threads = (reviews: readonly Review[], comments: readonly ThreadComment[]) =>
+    answeredFindings({ pull: pull(), who: WHO, reviews, comments }).map((t) => [
+      t.finding.id,
+      t.replies.map((r) => r.id),
+    ]);
+
+  it("pairs its latest request's findings with replies by the author or the owner", () => {
+    const comments = [
+      comment(1, REVIEWER),
+      comment(2, REVIEWER),
+      comment(3, WHO.thea.toUpperCase(), { replyTo: 1 }),
+      comment(4, WHO.owner, { replyTo: 1 }),
+      comment(5, 'helper', { replyTo: 2 }),
+      comment(6, REVIEWER, { replyTo: 2 }),
+      comment(7, WHO.owner, { reviewId: 8 }),
+      comment(8, WHO.thea, { replyTo: 7 }),
+      comment(9, REVIEWER, { reviewId: 6 }),
+      comment(10, WHO.thea, { replyTo: 9 }),
+    ];
+    expect(threads([{ ...request, id: 7 }], comments)).toEqual([[1, [3, 4]]]);
   });
 });
 

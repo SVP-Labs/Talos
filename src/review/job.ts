@@ -9,6 +9,7 @@ import {
   listIssueEvents,
   listPullCommits,
   listPullFiles,
+  listReviewComments,
   listReviews,
   repoProperties,
 } from './github.js';
@@ -260,7 +261,13 @@ async function decideAndPublish(
     return [{ job: 'review', result: 'skipped', detail: 'the PR is closed' }];
   }
   const run: ReviewerRun | undefined =
-    target.group === undefined ? await runReviewer(gh, facts, deps) : undefined;
+    target.group === undefined
+      ? await runReviewer(
+          gh,
+          { ...facts, comments: await listReviewComments(gh, ctx.repo, facts.pull.number) },
+          deps,
+        )
+      : undefined;
   const decision = decide(decisionInput(facts, run));
   const state: DecisionState =
     target.group !== undefined && decision.state === 'wait' ? 'fail' : decision.state;
