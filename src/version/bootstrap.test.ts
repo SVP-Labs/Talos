@@ -334,7 +334,7 @@ describe('bootstrap/launch.ts audits signatures as the engine does', () => {
     });
   }
 
-  it('differs only in auditing an unreadable report again, which the engine refuses at once', async () => {
+  it('audits an unreadable first report again, where the engine refuses at once', async () => {
     for (const run of [
       { status: null, stdout: null },
       { status: 1, stdout: '{"invalid":[1]}' },
