@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import type { ClosingIssue, IssueEvent, Pull, PullCommit, PullFile, Review } from './types.js';
+import type {
+  ClosingIssue,
+  IssueEvent,
+  Pull,
+  PullCommit,
+  PullFile,
+  Review,
+  ThreadComment,
+} from './types.js';
 import type { GitHub } from '../github/api.js';
 import { propertyValuesSchema } from '../github/repos.js';
 
@@ -68,6 +76,7 @@ export async function listPullFiles(gh: GitHub, repo: string, n: number): Promis
 }
 
 const reviewSchema = z.object({
+  id: z.number().int(),
   user,
   state: z.string(),
   commit_id: z.string().nullable().optional(),
@@ -77,6 +86,7 @@ const reviewSchema = z.object({
 
 function toReview(raw: z.infer<typeof reviewSchema>): Review {
   return {
+    id: raw.id,
     author: raw.user?.login,
     state: raw.state,
     commitId: raw.commit_id ?? undefined,
@@ -89,6 +99,37 @@ function toReview(raw: z.infer<typeof reviewSchema>): Review {
 export async function listReviews(gh: GitHub, repo: string, n: number): Promise<Review[]> {
   const raw = await gh.paginate<unknown>(`repos/${repo}/pulls/${n}/reviews`);
   return z.array(reviewSchema).parse(raw).map(toReview);
+}
+
+const commentSchema = z.object({
+  id: z.number().int(),
+  pull_request_review_id: z.number().int().nullable().optional(),
+  in_reply_to_id: z.number().int().optional(),
+  user,
+  path: z.string(),
+  line: z.number().int().nullable().optional(),
+  body: z.string(),
+});
+
+/** Every inline review comment on the PR, oldest first: findings and the replies to them. */
+export async function listReviewComments(
+  gh: GitHub,
+  repo: string,
+  n: number,
+): Promise<ThreadComment[]> {
+  const raw = await gh.paginate<unknown>(`repos/${repo}/pulls/${n}/comments`);
+  return z
+    .array(commentSchema)
+    .parse(raw)
+    .map((c) => ({
+      id: c.id,
+      reviewId: c.pull_request_review_id ?? undefined,
+      replyTo: c.in_reply_to_id,
+      author: c.user?.login,
+      path: c.path,
+      line: c.line ?? undefined,
+      body: c.body,
+    }));
 }
 
 const commitSchema = z.object({

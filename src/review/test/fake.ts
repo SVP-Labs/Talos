@@ -50,6 +50,16 @@ export type FakeReview = {
   body: string;
 };
 
+export type FakeComment = {
+  id: number;
+  pull_request_review_id: number | null;
+  in_reply_to_id?: number;
+  user: FakeUser | null;
+  path: string;
+  line: number | null;
+  body: string;
+};
+
 export type FakeCommit = {
   sha: string;
   verified: boolean;
@@ -92,6 +102,8 @@ export class FakePrGitHub {
   readonly pulls = new Map<number, FakePull>();
   readonly files = new Map<number, FakeFile[]>();
   readonly reviews = new Map<number, FakeReview[]>();
+  /** Inline review comments; a submitted review's comments are added with its id. */
+  readonly comments = new Map<number, FakeComment[]>();
   readonly commits = new Map<number, FakeCommit[]>();
   readonly pullEvents = new Map<number, FakeEvent[]>();
   readonly issues = new Map<number, FakeIssue>();
@@ -126,6 +138,22 @@ export class FakePrGitHub {
     return Promise.resolve(this.route(call, url));
   };
 
+  /** Adds an inline comment to the PR, standing alone or replying to `inReplyTo`. */
+  comment(n: number, user: FakeUser, body: string, inReplyTo?: number): FakeComment {
+    this.nextId += 1;
+    const comment: FakeComment = {
+      id: this.nextId,
+      pull_request_review_id: null,
+      ...(inReplyTo === undefined ? {} : { in_reply_to_id: inReplyTo }),
+      user,
+      path: 'src/a/util.ts',
+      line: 2,
+      body,
+    };
+    this.comments.set(n, [...(this.comments.get(n) ?? []), comment]);
+    return comment;
+  }
+
   /** The writes made, as `METHOD path`. */
   writes(): string[] {
     return this.calls
@@ -150,7 +178,7 @@ export class FakePrGitHub {
 
   private route(call: Call, url: URL): Response {
     const path = url.pathname.slice(1);
-    const pull = /^repos\/o\/r\/pulls\/(\d+)(?:\/(files|reviews|commits))?$/.exec(path);
+    const pull = /^repos\/o\/r\/pulls\/(\d+)(?:\/(files|reviews|commits|comments))?$/.exec(path);
     if (pull !== null) return this.pullRoute(call, Number(pull[1]), pull[2]);
     const issue = /^repos\/o\/r\/issues\/(\d+)(?:\/(events|labels))?$/.exec(path);
     if (issue !== null) return this.issueRoute(call, Number(issue[1]), issue[2]);
@@ -180,6 +208,12 @@ export class FakePrGitHub {
       return this.reply(
         200,
         (this.commits.get(n) ?? []).map((c) => this.commitJson(c)),
+      );
+    }
+    if (part === 'comments') {
+      return this.reply(
+        200,
+        (this.comments.get(n) ?? []).map((c) => this.commentJson(c)),
       );
     }
     if (call.method === 'POST') return this.submit(call, n);
@@ -234,6 +268,23 @@ export class FakePrGitHub {
     };
   }
 
+  private commentJson(comment: FakeComment): Json {
+    return {
+      id: comment.id,
+      node_id: `C_${String(comment.id)}`,
+      pull_request_review_id: comment.pull_request_review_id,
+      ...(comment.in_reply_to_id === undefined ? {} : { in_reply_to_id: comment.in_reply_to_id }),
+      user: userJson(comment.user),
+      path: comment.path,
+      line: comment.line,
+      side: 'RIGHT',
+      body: comment.body,
+      commit_id: HEAD,
+      created_at: this.now,
+      author_association: 'NONE',
+    };
+  }
+
   private submit(call: Call, n: number): Response {
     const body = record(call.body);
     const event = typeof body.event === 'string' ? body.event : 'COMMENT';
@@ -242,8 +293,9 @@ export class FakePrGitHub {
       REQUEST_CHANGES: 'CHANGES_REQUESTED',
       COMMENT: 'COMMENTED',
     };
+    const user = call.login.endsWith('[bot]') ? app(call.login) : person(call.login);
     const review: FakeReview = {
-      user: call.login.endsWith('[bot]') ? app(call.login) : person(call.login),
+      user,
       state: states[event] ?? 'COMMENTED',
       commit_id: typeof body.commit_id === 'string' ? body.commit_id : null,
       submitted_at: this.now,
@@ -252,6 +304,13 @@ export class FakePrGitHub {
     const list = this.reviews.get(n) ?? [];
     list.push(review);
     this.reviews.set(n, list);
+    const id = 100 + list.length - 1;
+    for (const raw of z.array(anyRecord).catch([]).parse(body.comments)) {
+      const comment = this.comment(n, user, String(raw.body));
+      comment.pull_request_review_id = id;
+      comment.path = String(raw.path);
+      comment.line = Number(raw.line);
+    }
     return this.reply(200, this.reviewJson(review, list.length - 1));
   }
 

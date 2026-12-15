@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultReviewDeps, pullOfQueueRef, reviewJob, reviewJobWith, routeEvent } from './job.js';
-import { app, BASE, type FakePrGitHub, HEAD, person } from './test/fake.js';
+import type { ModelResult } from './model.js';
+import { app, BASE, type FakePrGitHub, type FakeUser, HEAD, person } from './test/fake.js';
 import {
   APPROVE,
   debtScenario,
@@ -637,6 +638,48 @@ describe('reviewJob on a pull request', () => {
     expect(output(check).summary).toBe(
       `GitHub refused a request: GET repos/o/r/pulls/${PR}: 502\n\nIt decides again on the next push, review or re-run.`,
     );
+  });
+});
+
+describe('reviewJob when a finding gets a reply on the same head', () => {
+  const finding = (body: string): ModelResult => ({
+    ok: true,
+    answer: {
+      verdict: 'REQUEST_CHANGES',
+      summary: 'One problem.',
+      comments: [{ path: 'src/a/util.ts', line: 2, body }],
+    },
+  });
+
+  /** The reviewer's request on the head, and the id of its one inline finding. */
+  async function requested(fake: FakePrGitHub, body = 'Name the constant.'): Promise<number> {
+    await reviewJobWith(jobContext(fake), deps(fakeModel(finding(body))));
+    const id = fake.comments.get(PR)?.findLast((c) => c.body === body)?.id;
+    if (id === undefined) throw new Error('no finding');
+    return id;
+  }
+
+  /** One run of the job on a review event from `user`, as an inline reply sends. */
+  async function runOn(fake: FakePrGitHub, user: FakeUser, association: string, answer = APPROVE) {
+    const model = fakeModel(answer);
+    const payload = reviewPayload(user.login, association, 'commented');
+    const ctx = jobContext(fake, { event: 'pull_request_review', payload });
+    const outcomes = await reviewJobWith(ctx, deps(model));
+    return { model, outcomes };
+  }
+
+  it.each([
+    ['author', app(THEA), 'NONE'],
+    ['owner', person(OWNER), 'OWNER'],
+  ] as const)("looks again when the PR's %s replies, as the next round", async (_, user, assoc) => {
+    const fake = debtScenario();
+    const id = await requested(fake);
+    fake.comment(PR, user, 'Line 1 names it already.', id);
+    const { model, outcomes } = await runOn(fake, user, assoc);
+    expect(model.prompts).toHaveLength(1);
+    expect(outcomes[0]).toEqual({ job: 'reviewer', result: 'done', detail: 'approved the head' });
+    expect(String(submitted(fake)[1]?.body)).toMatch(/^talos-review\/1 verdict=APPROVE round=2 /);
+    expect(lastCheck(fake).conclusion).toBe('success');
   });
 });
 
