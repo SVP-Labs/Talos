@@ -4,21 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LUA_VERSION } from './devtools.js';
-import {
-  cachedSource,
-  fetchSource,
-  LUA_SOURCE,
-  type LuaSource,
-  sourceCurlArgs,
-  toolCache,
-} from './source.js';
+import { cachedSource, fetchSource, LUA_SOURCE, type LuaSource, toolCache } from './source.js';
 import { EngineError } from '../../core/check.js';
 import { silentLogger } from '../../core/log.js';
 import type { Exec, ExecResult } from '../../exec/exec.js';
+import { curlArgs } from '../../tools/fetch.js';
 
 const TARBALL = 'lua source\n';
 
 const SOURCE: LuaSource = {
+  name: 'lua-source',
   version: '5.4.9',
   file: 'lua-5.4.9.tar.gz',
   sha256: createHash('sha256').update(TARBALL).digest('hex'),
@@ -63,23 +58,26 @@ describe('LUA_SOURCE', () => {
   });
 });
 
-describe('sourceCurlArgs', () => {
-  it('retries any error, with time to connect and to finish, over https only', () => {
-    const args = sourceCurlArgs('https://lua.example/x.tar.gz', '/work/out');
-    const value = (flag: string): string | undefined => args[args.indexOf(flag) + 1];
-    expect(value('--retry')).toBe('4');
-    expect(value('--retry-delay')).toBe('10');
-    expect(value('--connect-timeout')).toBe('30');
-    expect(value('--max-time')).toBe('300');
-    expect(args).toContain('--retry-all-errors');
-    expect(args).toContain('--fail');
-    expect(value('--proto')).toBe('=https');
-    expect(value('--proto-redir')).toBe('=https');
-    expect(args.slice(-3)).toEqual(['--output', '/work/out', 'https://lua.example/x.tar.gz']);
-  });
-});
-
 describe('fetchSource', () => {
+  it("downloads through the engine's tool fetch: curl with its retries, in the directory", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lua-source-'));
+    const calls: { args: readonly string[]; cwd: string; timeoutMs: number }[] = [];
+    const { exec: serve } = curl(() => ({ body: TARBALL, result: OK }));
+    const exec: Exec = (command, args, options) => {
+      calls.push({ args, cwd: options.cwd, timeoutMs: options.timeoutMs ?? 0 });
+      return serve(command, args, options);
+    };
+    await fetchSource(exec, SOURCE, dir);
+    expect(calls).toEqual([
+      {
+        args: curlArgs(SOURCE.urls[0] ?? '', join(dir, '.download')),
+        cwd: dir,
+        timeoutMs: 15 * 60 * 1000,
+      },
+    ]);
+    expect(calls[0]?.args).toEqual(expect.arrayContaining(['--retry', '3', '--fail']));
+  });
+
   it('puts the tarball in the directory under its own name when its sha256 matches', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lua-source-'));
     const { exec } = curl(() => ({ body: TARBALL, result: OK }));
@@ -94,7 +92,7 @@ describe('fetchSource', () => {
     const { exec } = curl(() => ({ body: 'tampered\n', result: OK }));
     const fetching = fetchSource(exec, SOURCE, dir);
     await expect(fetching).rejects.toThrow(EngineError);
-    await expect(fetching).rejects.toThrow(`not the pinned ${SOURCE.sha256}`);
+    await expect(fetching).rejects.toThrow(`pins ${SOURCE.sha256}`);
     expect(await readdir(dir)).toEqual([]);
   });
 
@@ -117,8 +115,7 @@ describe('fetchSource', () => {
     const timedOut = { code: 28, stdout: '', stderr: 'curl: (28) Connection timed out' };
     const { exec } = curl(() => ({ result: timedOut }));
     await expect(fetchSource(exec, SOURCE, dir)).rejects.toThrow(
-      'cannot download lua-5.4.9.tar.gz:\nhttps://lua.example/lua-5.4.9.tar.gz: curl exited 28: ' +
-        'curl: (28) Connection timed out',
+      /^cannot download lua-5\.4\.9\.tar\.gz:\nhttps:\/\/lua\.example\/lua-5\.4\.9\.tar\.gz: curl .* exited 28: curl: \(28\) Connection timed out$/,
     );
     expect(await readdir(dir)).toEqual([]);
   });
@@ -126,7 +123,9 @@ describe('fetchSource', () => {
   it('turns a curl that cannot run into an engine error', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lua-source-'));
     const exec: Exec = () => Promise.reject(new Error('spawn curl ENOENT'));
-    await expect(fetchSource(exec, SOURCE, dir)).rejects.toThrow(/curl ENOENT/);
+    await expect(fetchSource(exec, SOURCE, dir)).rejects.toThrow(
+      "curl is needed to fetch Talos's tools: spawn curl ENOENT",
+    );
   });
 
   it('counts a curl that succeeds without writing the file as a failed download', async () => {
@@ -136,8 +135,7 @@ describe('fetchSource', () => {
     const fetching = fetchSource(empty.exec, { ...SOURCE, urls }, dir);
     await expect(fetching).rejects.toThrow(EngineError);
     await expect(fetching).rejects.toThrow(
-      'https://a.example/l.tar.gz: curl exited 0 but wrote no file\n' +
-        'https://b.example/l.tar.gz: curl exited 0 but wrote no file',
+      /^cannot download .*\nhttps:\/\/a\.example\/l\.tar\.gz: ENOENT.*\nhttps:\/\/b\.example\/l\.tar\.gz: ENOENT/,
     );
     const second = curl((url) =>
       url === urls[0] ? { result: OK } : { body: TARBALL, result: OK },

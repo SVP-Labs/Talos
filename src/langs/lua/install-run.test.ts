@@ -21,6 +21,7 @@ const OK: ExecResult = { code: 0, stdout: '', stderr: '' };
 const TARBALL = 'lua source\n';
 
 const SOURCE: LuaSource = {
+  name: 'lua-source',
   version: '5.4.9',
   file: 'lua-5.4.9.tar.gz',
   sha256: createHash('sha256').update(TARBALL).digest('hex'),
@@ -158,11 +159,10 @@ describe('lua install', () => {
   it('stops with an engine error naming each source when none serves the tarball', async () => {
     const { ctx, calls, lua } = await setup(PROJECT);
     const source = { ...SOURCE, urls: ['https://www.lua.example/lua-5.4.9.tar.gz'] };
-    await expect(install(ctx, { ...lua, source })).rejects.toThrow(
-      new EngineError(
-        'cannot download lua-5.4.9.tar.gz:\nhttps://www.lua.example/lua-5.4.9.tar.gz: ' +
-          'curl exited 28: curl: (28) Connection timed out',
-      ),
+    const installing = install(ctx, { ...lua, source });
+    await expect(installing).rejects.toThrow(EngineError);
+    await expect(installing).rejects.toThrow(
+      /^cannot download lua-5\.4\.9\.tar\.gz:\nhttps:\/\/www\.lua\.example\/lua-5\.4\.9\.tar\.gz: curl .* exited 28: curl: \(28\) Connection timed out$/,
     );
     expect(calls).toEqual([]);
   });

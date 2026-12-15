@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
-import { readFile, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { LUA_VERSION } from './devtools.js';
 import { EngineError } from '../../core/check.js';
 import type { InstallContext } from '../../core/pack.js';
-import type { Exec, ExecResult } from '../../exec/exec.js';
+import type { Exec } from '../../exec/exec.js';
+import { fetchInto } from '../../tools/fetch.js';
+import type { FileTool } from '../../tools/lockfile.js';
 import { ensureDir } from '../../tools/store.js';
 import { cacheRoot } from '../../version/cache.js';
 
@@ -13,6 +14,8 @@ import { cacheRoot } from '../../version/cache.js';
  * have. Each URL is one that serves the file.
  */
 export type LuaSource = {
+  /** Names the download in messages, and its directory in the tool cache. */
+  readonly name: string;
   readonly version: string;
   readonly file: string;
   readonly sha256: string;
@@ -20,6 +23,7 @@ export type LuaSource = {
 };
 
 export const LUA_SOURCE: LuaSource = {
+  name: 'lua-source',
   version: LUA_VERSION,
   file: `lua-${LUA_VERSION}.tar.gz`,
   sha256: '2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6',
@@ -33,90 +37,29 @@ export const LUA_SOURCE: LuaSource = {
   ],
 };
 
-/** Covers curl's every attempt at one URL, with the waits between them. */
-const DOWNLOAD_TIMEOUT = 30 * 60 * 1000;
-
-/**
- * lua.org can take tens of seconds to answer or drop a connection, then serve the file on the
- * next try: each attempt gets 30 s to connect and 5 minutes in all, and any error is retried.
- */
-export function sourceCurlArgs(url: string, output: string): string[] {
-  return [
-    '--fail',
-    '--location',
-    '--silent',
-    '--show-error',
-    '--connect-timeout',
-    '30',
-    '--max-time',
-    '300',
-    '--retry',
-    '4',
-    '--retry-delay',
-    '10',
-    '--retry-all-errors',
-    '--proto',
-    '=https',
-    '--proto-redir',
-    '=https',
-    '--output',
-    output,
-    url,
-  ];
-}
-
-/** The file's sha256, or undefined when there is no file to read. */
-async function sha256Of(file: string): Promise<string | undefined> {
-  let data: Buffer;
-  try {
-    data = await readFile(file);
-  } catch {
-    return undefined;
-  }
-  return createHash('sha256').update(data).digest('hex');
-}
-
-function last(result: ExecResult): string {
-  return (result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ');
-}
-
-/** Downloads one URL to `file`; the reason it failed, or undefined. */
-async function attempt(
-  exec: Exec,
-  source: LuaSource,
-  url: string,
-  file: string,
-): Promise<string | undefined> {
-  let result: ExecResult;
-  try {
-    const options = { cwd: dirname(file), timeoutMs: DOWNLOAD_TIMEOUT };
-    result = await exec('curl', sourceCurlArgs(url, file), options);
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-  if (result.code !== 0) return `curl exited ${result.code}: ${last(result)}`;
-  const actual = await sha256Of(file);
-  if (actual === undefined) return 'curl exited 0 but wrote no file';
-  if (actual !== source.sha256) return `sha256 ${actual}, not the pinned ${source.sha256}`;
-  return undefined;
-}
-
 /**
  * Puts the source tarball in `dir` under its own name, from the first URL that serves it with
- * the pinned sha256. A file that fails the check is never kept.
+ * the pinned sha256. Each URL goes through the engine's own download, the one `tools.lock`'s
+ * tools take: curl with its retries and timeout, then the sha256 check. Any failure, a file
+ * curl never wrote included, moves on to the next URL, and a refused file is never kept.
  */
 export async function fetchSource(exec: Exec, source: LuaSource, dir: string): Promise<string> {
-  const partial = join(dir, '.download');
+  const ctx = { exec, platform: process.platform, env: process.env };
   const failures: string[] = [];
   for (const url of source.urls) {
-    const failure = await attempt(exec, source, url, partial);
-    if (failure === undefined) {
-      const target = join(dir, source.file);
-      await rename(partial, target);
-      return target;
+    const download = { url, sha256: source.sha256, path: source.file };
+    const tool: FileTool = {
+      version: source.version,
+      kind: 'binary',
+      platforms: { any: download },
+    };
+    try {
+      await fetchInto(ctx, { name: source.name, tool, download, work: dir });
+      return join(dir, source.file);
+    } catch (error) {
+      await rm(join(dir, '.download'), { force: true });
+      failures.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    await rm(partial, { force: true });
-    failures.push(`${url}: ${failure}`);
   }
   throw new EngineError(`cannot download ${source.file}:\n${failures.join('\n')}`);
 }
@@ -127,15 +70,15 @@ export function toolCache(): string {
 }
 
 /**
- * The verified tarball in the tool cache, under `lua-source/<version>`, fetched only when the
- * cache has no complete copy with the pinned sha256.
+ * The verified tarball in the tool cache, under `<name>/<version>`, fetched only when the cache
+ * has no complete copy with the pinned sha256.
  */
 export async function cachedSource(
   ctx: Pick<InstallContext, 'exec' | 'log'>,
   source: LuaSource,
   cache: string,
 ): Promise<string> {
-  const dir = join(cache, 'lua-source', source.version);
+  const dir = join(cache, source.name, source.version);
   await ensureDir(dir, source.sha256, async (work) => {
     ctx.log.info(`downloading Lua ${source.version}'s source`);
     await fetchSource(ctx.exec, source, work);
