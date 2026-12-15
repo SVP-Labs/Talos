@@ -116,17 +116,13 @@ export function fixturePaths(files: readonly string[]): string[] {
 }
 
 /**
- * Files an ecosystem's entry leaves alone besides the fixtures. Govern writes the caller and pins
- * every action in it; only a Talos release moves those pins. Patterns are relative to the entry's
- * directory, which is `/` for `github-actions`.
+ * The paths an entry for the ecosystem excludes: the fixtures, and for `github-actions` the caller,
+ * whose pins govern sets and only a Talos release moves. Dependabot matches each pattern against
+ * the file's path from the repository root, whatever the entry's directory, so the caller's path is
+ * the same for every `github-actions` entry.
  */
-const GOVERNED: Readonly<Record<string, readonly string[] | undefined>> = {
-  'github-actions': [CALLER_PATH],
-};
-
-/** The paths an entry for the ecosystem excludes: the fixtures, then what govern pins. */
 function exclusions(ecosystem: string, fixtures: readonly string[]): string[] {
-  return [...fixtures, ...(GOVERNED[ecosystem] ?? [])];
+  return ecosystem === 'github-actions' ? [...fixtures, CALLER_PATH] : [...fixtures];
 }
 
 function entry(
