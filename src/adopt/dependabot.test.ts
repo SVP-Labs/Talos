@@ -177,6 +177,25 @@ describe('dependabotYml', () => {
     expect(dependabotYml(out, present.slice(1), DEFAULTS)).toBeUndefined();
   });
 
+  it('excludes the caller by its root path in entries for any directory', () => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: github-actions\n' +
+      '    directory: /.github/workflows\n    cooldown: { default-days: 1 }\n' +
+      '  - package-ecosystem: github-actions\n    directories: [/, /.github/actions/*]\n' +
+      '    cooldown: { default-days: 1 }\n';
+    const out = dependabotYml(existing, present.slice(1), DEFAULTS) ?? '';
+    expect(parse(out)).toMatchObject({
+      updates: [
+        { directory: '/.github/workflows', 'exclude-paths': ['.github/workflows/talos.yml'] },
+        {
+          directories: ['/', '/.github/actions/*'],
+          'exclude-paths': ['.github/workflows/talos.yml'],
+        },
+      ],
+    });
+    expect(dependabotYml(out, present.slice(1), DEFAULTS)).toBeUndefined();
+  });
+
   it('replaces a file without an updates list', () => {
     expect(parse(dependabotYml('version: 2\n', present, DEFAULTS) ?? '')).toMatchObject({
       version: 2,
