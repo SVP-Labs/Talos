@@ -331,7 +331,10 @@ the extension files and architecture rules in the tools' own syntax, never here.
 - **Review rounds:** the reviewer reviews a ready PR once per head commit, for at most five
   rounds of REQUEST_CHANGES; a sixth would-be request labels the work `needs-human`. Answer
   every finding with a commit or a reasoned reply, and never resolve a thread you didn't
-  address.
+  address. A reply to a finding gets one more look at the same head: when the PR's author or the
+  owner replies in the thread of a finding from the reviewer's latest REQUEST_CHANGES there, it
+  reviews that head again as the next round, reads the replies, and may accept a reasoned one
+  instead of a change. Nothing else, and no reply it has already looked at, reviews a head twice.
 - **Landing:** auto-merge is armed when the PR is marked ready; nothing merges until the gate
   and `talos/review` pass. The merge queue rebases onto the latest `main`, runs the gate on
   every commit of its group, and merges in order (C14). No one merges by hand.
