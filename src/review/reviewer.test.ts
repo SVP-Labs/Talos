@@ -6,6 +6,7 @@ import {
   answeredFindings,
   diffLines,
   inlineComments,
+  lastLook,
   notToReview,
   type ReviewerFacts,
   reviewerState,
@@ -17,7 +18,7 @@ import {
 } from './reviewer.js';
 import { HEAD } from './test/fake.js';
 import { APPROVE, debtScenario, deps, fakeModel } from './test/scenario.js';
-import type { IssueEvent, Pull, PullFile, Review, ThreadComment } from './types.js';
+import type { IssueEvent, ListedReview, Pull, PullFile, ThreadComment } from './types.js';
 import { github } from '../github/api.js';
 import { identities } from '../github/identities.js';
 
@@ -25,8 +26,9 @@ const WHO = identities({});
 const REVIEWER = WHO.reviewer;
 const OLD = 'c'.repeat(40);
 
-function review(overrides: Partial<Review> = {}): Review {
+function review(overrides: Partial<ListedReview> = {}): ListedReview {
   return {
+    id: 1,
     author: REVIEWER,
     state: 'APPROVED',
     commitId: HEAD,
@@ -36,14 +38,14 @@ function review(overrides: Partial<Review> = {}): Review {
   };
 }
 
-const changes = (round: number, commitId = OLD, state = 'CHANGES_REQUESTED'): Review =>
+const changes = (round: number, commitId = OLD, state = 'CHANGES_REQUESTED'): ListedReview =>
   review({
     state,
     commitId,
     body: `talos-review/1 verdict=REQUEST_CHANGES round=${round} findings=2\n\nx`,
   });
 
-function state(reviews: readonly Review[], run?: ReviewerRun, waits = false) {
+function state(reviews: readonly ListedReview[], run?: ReviewerRun, waits = false) {
   return reviewerState({
     agentsOn: true,
     reviews,
@@ -129,6 +131,10 @@ describe('reviewerState', () => {
     });
   });
 
+  it('lets a needs-human label stand over a request for changes on the head', () => {
+    expect(state([changes(5, HEAD)], undefined, true)).toEqual({ kind: 'needs-human' });
+  });
+
   it('lets an approval of the head stand over a needs-human label', () => {
     expect(state([review()], undefined, true)).toEqual({ kind: 'approved', round: 1 });
   });
@@ -197,7 +203,6 @@ function facts(overrides: Partial<ReviewerFacts> = {}): ReviewerFacts {
     pull: pull(),
     files: [],
     reviews: [],
-    comments: [],
     issue: undefined,
     ...overrides,
   };
@@ -226,6 +231,7 @@ describe('notToReview', () => {
     expect(
       notToReview(facts({ pull: pull({ author: 'helper', association: 'COLLABORATOR' }) })),
     ).toBeUndefined();
+    expect(notToReview(facts({ reviews: [review()] }), true)).toBeUndefined();
   });
 
   it.each([
@@ -261,28 +267,50 @@ describe('notToReview', () => {
   });
 });
 
+describe('lastLook', () => {
+  const at = (time: string) => Date.parse(time);
+  const reviewed = review({ submittedAt: '2026-10-23T10:00:00Z' });
+
+  it('takes the start of its latest run on the head, which a second look opens first', () => {
+    const run = { started_at: '2026-10-23T09:00:00Z', completed_at: '2026-10-23T10:01:00Z' };
+    expect(lastLook(reviewed, run)).toBe(at('2026-10-23T09:00:00Z'));
+    expect(lastLook(reviewed, { started_at: '2026-10-23T11:00:00Z', completed_at: null })).toBe(
+      at('2026-10-23T11:00:00Z'),
+    );
+  });
+
+  it('takes the review when no run outlasted it', () => {
+    expect(lastLook(reviewed, undefined)).toBe(at('2026-10-23T10:00:00Z'));
+    const older = { started_at: '2026-10-23T09:00:00Z', completed_at: '2026-10-23T09:30:00Z' };
+    expect(lastLook(reviewed, older)).toBe(at('2026-10-23T10:00:00Z'));
+  });
+});
+
 describe('answeredFindings', () => {
   const comment = (id: number, author: string, more: Partial<ThreadComment> = {}) => ({
     id,
     reviewId: 7,
     replyTo: undefined,
     author,
+    createdAt: '2026-10-23T12:00:00Z',
     path: 'src/a.ts',
     line: 2,
     body: `comment ${String(id)}`,
     ...more,
   });
-  const request = changes(1, HEAD);
-  const threads = (reviews: readonly Review[], comments: readonly ThreadComment[]) =>
-    answeredFindings({ pull: pull(), who: WHO, reviews, comments }).map((t) => [
-      t.finding.id,
-      t.replies.map((r) => r.id),
-    ]);
+  const threads = (comments: readonly ThreadComment[], since = 0) =>
+    answeredFindings({
+      pull: pull(),
+      who: WHO,
+      reviews: [changes(1, HEAD), { ...changes(2, HEAD), id: 7 }, { ...changes(3), id: 6 }],
+      comments,
+      since,
+    }).map((t) => [t.finding.id, t.replies.map((r) => r.id)]);
 
-  it("pairs its latest request's findings with replies by the author or the owner", () => {
+  it('pairs its findings on the head with replies by the author or the owner', () => {
     const comments = [
       comment(1, REVIEWER),
-      comment(2, REVIEWER),
+      comment(2, REVIEWER, { reviewId: 1 }),
       comment(3, WHO.thea.toUpperCase(), { replyTo: 1 }),
       comment(4, WHO.owner, { replyTo: 1 }),
       comment(5, 'helper', { replyTo: 2 }),
@@ -291,23 +319,33 @@ describe('answeredFindings', () => {
       comment(8, WHO.thea, { replyTo: 7 }),
       comment(9, REVIEWER, { reviewId: 6 }),
       comment(10, WHO.thea, { replyTo: 9 }),
+      comment(11, REVIEWER, { reviewId: undefined }),
+      comment(12, WHO.thea, { replyTo: 11 }),
+      comment(13, WHO.owner, { replyTo: 2 }),
     ];
-    expect(threads([{ ...request, id: 7 }], comments)).toEqual([[1, [3, 4]]]);
+    expect(threads(comments)).toEqual([
+      [1, [3, 4]],
+      [2, [13]],
+    ]);
   });
 
-  it('finds none unless its latest review of the head requests changes', () => {
-    const comments = [comment(1, REVIEWER), comment(2, WHO.thea, { replyTo: 1 })];
-    expect(threads([request], comments)).toEqual([]);
-    expect(threads([{ ...request, id: 7, commitId: OLD }], comments)).toEqual([]);
-    expect(threads([{ ...request, id: 7 }, review({ id: 9 })], comments)).toEqual([]);
-    expect(threads([{ ...request, id: 7, state: 'DISMISSED' }], comments)).toEqual([]);
+  it('counts only replies from the second its last look started', () => {
+    const comments = [
+      comment(1, REVIEWER),
+      comment(2, WHO.thea, { replyTo: 1, createdAt: '2026-10-23T11:59:59Z' }),
+      comment(3, WHO.thea, { replyTo: 1 }),
+      comment(4, WHO.thea, { replyTo: 1, createdAt: undefined }),
+    ];
+    expect(threads(comments, Date.parse('2026-10-23T12:00:00Z'))).toEqual([[1, [3]]]);
   });
 });
+
+const NO_LOOK = { latestRun: () => Promise.resolve(undefined), begin: () => Promise.resolve() };
 
 describe('runReviewer', () => {
   it("names the PR's author in the prompt, as GitHub reports the login", async () => {
     const model = fakeModel(APPROVE);
-    const run = await runReviewer(debtScenario().client(), facts(), deps(model));
+    const run = await runReviewer(debtScenario().client(), facts(), deps(model), NO_LOOK);
     expect(run.kind).toBe('reviewed');
     expect(model.prompts[0]?.user).toContain(`GitHub reports its author as \`${WHO.thea}\`.`);
   });
@@ -315,7 +353,7 @@ describe('runReviewer', () => {
   it("asks for a dependency bump's judgement on Dependabot's PR", async () => {
     const model = fakeModel(APPROVE);
     const bump = facts({ pull: pull({ author: 'dependabot[bot]', association: 'NONE' }) });
-    await runReviewer(debtScenario().client(), bump, deps(model));
+    await runReviewer(debtScenario().client(), bump, deps(model), NO_LOOK);
     expect(model.prompts[0]?.system).toContain('judge it as a dependency bump');
   });
 });
