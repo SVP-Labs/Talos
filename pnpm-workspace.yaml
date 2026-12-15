@@ -29,3 +29,8 @@ overrides:
   # loads it for the math syntax only, never rendering with katex.
   micromark-extension-math>katex: 0.18.2
   typed-rest-client>qs: 6.16.1
+  # minimatch 11.0.8 fixes two advisories; eslint-plugin-import-x 4.17.1 imports makeRe, which 11
+  # dropped, so it stays on 10 and is left out here.
+  '@stryker-mutator/core>minimatch': ^11.0.8
+  eslint>minimatch: ^11.0.8
+  '@eslint/config-array>minimatch': ^11.0.8

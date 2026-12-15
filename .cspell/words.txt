@@ -17,6 +17,7 @@ luacheck
 luacov
 markdownlint
 micromark
+minimatch
 mutmut
 osv
 pcov
