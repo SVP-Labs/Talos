@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,15 +28,26 @@ const SOURCE: LuaSource = {
   urls: ['https://lua.example/lua-5.4.9.tar.gz'],
 };
 
-/** lua.example serves the tarball; any other host times out, as lua.org can. */
+const ROCKS_ARCHIVE = 'luarocks source\n';
+
+const ROCKS: LuaSource = {
+  name: 'luarocks-source',
+  version: '3.13.0',
+  file: 'luarocks-3.13.0.tar.gz',
+  sha256: createHash('sha256').update(ROCKS_ARCHIVE).digest('hex'),
+  urls: ['https://lua.example/luarocks-3.13.0.tar.gz'],
+};
+
+/** lua.example serves both archives; any other host times out, as lua.org can. */
 const TIMED_OUT: ExecResult = { code: 28, stdout: '', stderr: 'curl: (28) Connection timed out' };
 
-/** Plays curl: writes the tarball where `--output` says, for a URL on lua.example. */
+/** Plays curl: writes the archive the URL names where `--output` says, for lua.example. */
 async function download(args: readonly string[]): Promise<ExecResult> {
   const url = new URL(args.at(-1) ?? '');
   if (url.hostname !== 'lua.example') return TIMED_OUT;
   const output = args[args.indexOf('--output') + 1];
-  if (output !== undefined) await writeFile(output, TARBALL);
+  const body = url.pathname.endsWith(ROCKS.file) ? ROCKS_ARCHIVE : TARBALL;
+  if (output !== undefined) await writeFile(output, body);
   return OK;
 }
 
@@ -67,20 +78,25 @@ async function setup(
     log: silentLogger,
     os,
   };
-  const lua = { source: SOURCE, cache: await mkdtemp(join(tmpdir(), 'lua-cache-')) };
+  const lua = { sources: [SOURCE, ROCKS], cache: await mkdtemp(join(tmpdir(), 'lua-cache-')) };
   return { ctx, calls, fetched, lua };
 }
 
-/** Answers every command, and records the Lua tarball hererocks finds in its downloads. */
+/** Answers every command, and records the archives hererocks finds in its downloads. */
 function hererocksSees(handed: string[]): (call: Call) => ExecResult {
   return (call) => {
     if (call.command === '/tools/uv') {
       const downloads = call.args[call.args.indexOf('--downloads') + 1] ?? '';
-      handed.push(readFileSync(join(downloads, SOURCE.file), 'utf8'));
+      const found = readdirSync(downloads).sort((a, b) => a.localeCompare(b));
+      handed.push(
+        ...found.map((file) => `${file}: ${readFileSync(join(downloads, file), 'utf8')}`),
+      );
     }
     return OK;
   };
 }
+
+const BOTH = [`${SOURCE.file}: ${TARBALL}`, `${ROCKS.file}: ${ROCKS_ARCHIVE}`];
 
 const PROJECT = {
   'game/game-1.0-1.rockspec': 'package = "game"\n',
@@ -116,7 +132,7 @@ describe('lua install', () => {
     ]);
   });
 
-  it('hands hererocks the verified tarball to build Lua from, and removes it afterwards', async () => {
+  it('hands hererocks the verified Lua and LuaRocks archives alone, and removes them afterwards', async () => {
     let downloads = '';
     const handed: string[] = [];
     const sees = hererocksSees(handed);
@@ -127,7 +143,7 @@ describe('lua install', () => {
       return sees(call);
     });
     await install(ctx, lua);
-    expect(handed).toEqual([TARBALL]);
+    expect(handed).toEqual(BOTH);
     expect(existsSync(downloads)).toBe(false);
   });
 
@@ -138,28 +154,30 @@ describe('lua install', () => {
       'https://www.lua.example/lua-5.4.9.tar.gz',
       'https://lua.example/lua-5.4.9.tar.gz',
     ];
-    await install(ctx, { ...lua, source: { ...SOURCE, urls } });
-    expect(fetched).toEqual(urls);
-    expect(handed).toEqual([TARBALL]);
+    await install(ctx, { ...lua, sources: [{ ...SOURCE, urls }, ROCKS] });
+    expect(fetched).toEqual([...urls, ...ROCKS.urls]);
+    expect(handed).toEqual(BOTH);
     const cached = join(lua.cache, 'lua-source', '5.4.9', SOURCE.file);
     expect(await readFile(cached, 'utf8')).toBe(TARBALL);
   });
 
-  it('builds Lua from a warm cache without downloading anything', async () => {
+  it('builds Lua and LuaRocks from a warm cache without downloading anything', async () => {
     const first = await setup(PROJECT);
     await install(first.ctx, first.lua);
-    expect(first.fetched).toEqual(SOURCE.urls);
+    expect(first.fetched).toEqual([...SOURCE.urls, ...ROCKS.urls]);
+    const rocks = join(first.lua.cache, 'luarocks-source', '3.13.0', ROCKS.file);
+    expect(await readFile(rocks, 'utf8')).toBe(ROCKS_ARCHIVE);
     const handed: string[] = [];
     const again = await setup(PROJECT, hererocksSees(handed));
     await install(again.ctx, first.lua);
     expect(again.fetched).toEqual([]);
-    expect(handed).toEqual([TARBALL]);
+    expect(handed).toEqual(BOTH);
   });
 
   it('stops with an engine error naming each source when none serves the tarball', async () => {
     const { ctx, calls, lua } = await setup(PROJECT);
     const source = { ...SOURCE, urls: ['https://www.lua.example/lua-5.4.9.tar.gz'] };
-    const installing = install(ctx, { ...lua, source });
+    const installing = install(ctx, { ...lua, sources: [source, ROCKS] });
     await expect(installing).rejects.toThrow(EngineError);
     await expect(installing).rejects.toThrow(
       /^cannot download lua-5\.4\.9\.tar\.gz:\nhttps:\/\/www\.lua\.example\/lua-5\.4\.9\.tar\.gz: curl .* exited 28: curl: \(28\) Connection timed out$/,
