@@ -693,6 +693,30 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(lastCheck(fake).conclusion).toBe('success');
   });
 
+  it('labels needs-human instead of a sixth request on the same head', async () => {
+    const fake = debtScenario();
+    fake.reviews.set(
+      PR,
+      [1, 2, 3, 4].map((round) => ({
+        user: app(REVIEWER),
+        state: 'CHANGES_REQUESTED',
+        commit_id: String(round).repeat(40),
+        body: `talos-review/1 verdict=REQUEST_CHANGES round=${round} findings=1\n\nx`,
+      })),
+    );
+    fake.comment(PR, app(THEA), 'Done.', await requested(fake));
+    const { outcomes } = await runOn(fake, app(THEA), 'NONE', finding('Still unnamed.'));
+    expect(outcomes[0]?.detail).toBe('five rounds already: labelled needs-human');
+    expect(submitted(fake)).toHaveLength(1);
+    expect(fake.bodies('POST', `repos/o/r/issues/${ISSUE}/labels`)).toEqual([
+      { labels: ['needs-human'] },
+    ]);
+    expect(output(lastCheck(fake)).text).toContain('verdict=REQUEST_CHANGES round=6 findings=1');
+    const again = await runOn(fake, app(THEA), 'NONE');
+    expect(again.model.prompts).toEqual([]);
+    expect(output(lastCheck(fake)).title).toContain('needs a person');
+  });
+
   it.each([
     ['an approval by the owner', () => undefined, person(OWNER), 'OWNER'],
     ['a reply by anyone else', (f, id) => f.comment(PR, person('helper'), 'No.', id), app(THEA)],
@@ -721,6 +745,28 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     const model = fakeModel(APPROVE);
     await reviewJobWith(jobContext(fake, { payload: pullPayload('edited') }), deps(model));
     expect(model.prompts).toEqual([]);
+  });
+
+  it('looks once per reply, and its own new review starts no run', async () => {
+    const fake = debtScenario();
+    fake.comment(PR, app(THEA), 'Named.', await requested(fake));
+    const second = await runOn(fake, app(THEA), 'NONE', finding('Name it better.'));
+    expect(second.model.prompts).toHaveLength(1);
+    const own = jobContext(fake, {
+      event: 'pull_request_review',
+      payload: reviewPayload(REVIEWER, 'NONE', 'changes_requested'),
+    });
+    expect(await reviewJobWith(own, deps(fakeModel(APPROVE)))).toEqual([
+      { job: 'review', result: 'skipped', detail: "the reviewer's own review" },
+    ]);
+    const stale = await runOn(fake, app(THEA), 'NONE');
+    expect(stale.model.prompts).toEqual([]);
+    const latest = fake.comments.get(PR)?.findLast((c) => c.body === 'Name it better.')?.id;
+    fake.comment(PR, app(THEA), 'Renamed in the body.', latest);
+    const third = await runOn(fake, app(THEA), 'NONE');
+    expect(third.model.prompts[0]?.user).toContain('Renamed in the body.');
+    expect(third.model.prompts[0]?.user).not.toContain('Named.\n');
+    expect(String(submitted(fake).at(-1)?.body)).toMatch(/ round=3 /);
   });
 });
 
