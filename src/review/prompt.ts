@@ -19,6 +19,8 @@ export const LIMITS = {
   text: 20_000,
   /** ENGINEERING.md and CLAUDE.md. */
   reference: 40_000,
+  /** Each finding and each reply to it, shown on a second look at the same head. */
+  reply: 4_000,
 } as const;
 
 /** Generated lock files: the reviewer reads the manifest change, and only counts these. */
@@ -70,6 +72,14 @@ export function fence(text: string, info = ''): string {
   return `${ticks}${info}\n${text}\n${ticks}`;
 }
 
+/** One of the reviewer's findings on the head, with the replies it got there. */
+export type Answered = {
+  readonly path: string;
+  readonly line: number | undefined;
+  readonly finding: string;
+  readonly replies: readonly { readonly author: string | undefined; readonly body: string }[];
+};
+
 export type PromptInput = {
   readonly repo: string;
   readonly pull: Pick<Pull, 'number' | 'title' | 'body' | 'headSha' | 'author'>;
@@ -77,6 +87,8 @@ export type PromptInput = {
   readonly issue:
     { readonly number: number; readonly title: string; readonly body: string } | undefined;
   readonly contents: readonly { readonly path: string; readonly text: string }[];
+  /** Replied-to findings when it looks again at a head it requested changes on; else empty. */
+  readonly answered: readonly Answered[];
   readonly rubric: string;
   readonly engineering: string;
   readonly claudeMd: string | undefined;
@@ -147,6 +159,32 @@ function contentSection(input: PromptInput): string[] {
   return ['## Changed files at the head, in full', '', ...files];
 }
 
+function replySection(answered: readonly Answered[]): string[] {
+  if (answered.length === 0) return [];
+  const threads = answered.flatMap((thread) => {
+    const at = thread.line === undefined ? '' : ` line ${thread.line}`;
+    const replies = thread.replies.flatMap((reply) => [
+      reply.author === undefined
+        ? 'A reply whose author GitHub no longer reports:'
+        : `A reply from \`${reply.author}\`:`,
+      '',
+      fence(clip(reply.body, LIMITS.reply), 'text'),
+      '',
+    ]);
+    const finding = fence(clip(thread.finding, LIMITS.reply), 'text');
+    return [`### Your finding on \`${thread.path}\`${at}`, '', finding, '', ...replies];
+  });
+  return [
+    '## Replies to your findings on this head',
+    '',
+    'You requested changes on this head, and these findings got replies without a new commit.',
+    'Judge the head again with them. A reply may answer a finding with reasons instead of a',
+    'change: accept it when its reasons hold, and keep the finding when they do not.',
+    '',
+    ...threads,
+  ];
+}
+
 /** Who opened the PR; GitHub reports no login for a deleted account. */
 function authorLine(author: string | undefined): string {
   return author === undefined
@@ -175,6 +213,7 @@ export function buildPrompt(input: PromptInput): Prompt {
     fence(input.files.map(diffOf).join('\n'), 'diff'),
     '',
     ...contentSection(input),
+    ...replySection(input.answered),
     'Answer with the JSON object only.',
   ].join('\n');
   return { system: system(input), user };
