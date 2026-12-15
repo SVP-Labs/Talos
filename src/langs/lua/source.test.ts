@@ -3,8 +3,15 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LUA_VERSION } from './devtools.js';
-import { cachedSource, fetchSource, LUA_SOURCE, type LuaSource, toolCache } from './source.js';
+import { LUA_VERSION, LUAROCKS_VERSION } from './devtools.js';
+import {
+  cachedSource,
+  fetchSource,
+  LUA_SOURCE,
+  luarocksSource,
+  type LuaSource,
+  toolCache,
+} from './source.js';
 import { EngineError } from '../../core/check.js';
 import { silentLogger } from '../../core/log.js';
 import type { Exec, ExecResult } from '../../exec/exec.js';
@@ -55,6 +62,26 @@ describe('LUA_SOURCE', () => {
       ),
     );
     expect(LUA_SOURCE.urls.filter((url) => url.includes('puc-rio.br'))).toEqual([]);
+  });
+});
+
+describe('luarocksSource', () => {
+  it("is LuaRocks's tarball off Windows and its win32 zip on it, under hererocks's names", () => {
+    const tarball = luarocksSource('linux');
+    expect(luarocksSource('macos')).toEqual(tarball);
+    expect(tarball.file).toBe(`luarocks-${LUAROCKS_VERSION}.tar.gz`);
+    const zip = luarocksSource('windows');
+    expect(zip.file).toBe(`luarocks-${LUAROCKS_VERSION}-win32.zip`);
+    expect(zip.sha256).not.toBe(tarball.sha256);
+    for (const source of [tarball, zip]) {
+      expect(source.name).toBe('luarocks-source');
+      expect(source.version).toBe(LUAROCKS_VERSION);
+      expect(source.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(source.urls).toEqual([
+        `https://luarocks.github.io/luarocks/releases/${source.file}`,
+        `https://luarocks.org/releases/${source.file}`,
+      ]);
+    }
   });
 });
 

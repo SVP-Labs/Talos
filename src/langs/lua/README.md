@@ -24,18 +24,21 @@ repository's `.gitignore` as `.lua/`:
 1. hererocks builds Lua 5.4.9 and LuaRocks 3.13.0 into it, without readline. hererocks is a
    single Python script that `tools.lock` pins by checksum; `uv run --no-project --no-config`
    runs it, so a `pyproject.toml` or `uv.toml` in the repository plays no part. Talos fetches
-   Lua's source tarball itself, from `https://www.lua.org/ftp/`, and when that fails, from
-   Fedora's lookaside cache under `https://src.fedoraproject.org/repo/pkgs/lua/`, which
-   addresses the file by its sha512. hererocks's own fallback, a PUC-Rio mirror, plays no part.
-   Each URL goes through the download `tools.lock`'s tools take
-   ([the tools' README](../../tools/README.md#the-cache)): `curl`, which retries a timeout or a
-   transient HTTP error 3 times, within 15 minutes. It refuses the tarball unless its sha256 is
-   the one `src/langs/lua/source.ts` pins, and keeps it with the other tools, in
-   `<cache>/tools/lua-source/5.4.9/` (the cache that
-   [the tools' README](../../tools/README.md#the-cache) describes), stamped with that sha256 in
-   `.talos-tool`: a machine whose cache has it fetches nothing from lua.org. hererocks gets a
-   copy in a temporary `--downloads` directory, so it builds from that and doesn't fetch Lua
-   itself. hererocks downloads LuaRocks, and checks both archives against checksums of its own.
+   the two archives hererocks builds from itself. Lua's source tarball comes from
+   `https://www.lua.org/ftp/`, and when that fails, from Fedora's lookaside cache under
+   `https://src.fedoraproject.org/repo/pkgs/lua/`, which addresses the file by its sha512.
+   hererocks's own fallback, a PUC-Rio mirror, plays no part. LuaRocks's archive, the tarball or
+   on Windows the `-win32.zip` hererocks takes there, comes from
+   `https://luarocks.github.io/luarocks/releases/`, which hererocks uses itself, and when that
+   fails, from `https://luarocks.org/releases/`. Each URL goes through the download
+   `tools.lock`'s tools take ([the tools' README](../../tools/README.md#the-cache)): `curl`,
+   which retries a timeout or a transient HTTP error 3 times, within 15 minutes. Talos refuses
+   an archive unless its sha256 is the one `src/langs/lua/source.ts` pins, the same one
+   hererocks checks, and keeps it with the other tools, in `<cache>/tools/lua-source/5.4.9/`
+   and `<cache>/tools/luarocks-source/3.13.0/`, each stamped with that sha256 in `.talos-tool`
+   and put in place whole: a machine whose cache has them downloads neither. hererocks gets
+   copies of both in a temporary `--downloads` directory, so it builds from them, checks them
+   against checksums of its own, and fetches nothing itself.
 2. The dev tools come from Talos's lockfile: `install()` writes a rockspec depending on them
    and LuaRocks's `luarocks.lock` beside it, listing every rock they bring, and runs
    `luarocks --tree .lua make --deps-only` there. LuaRocks installs a locked rock without

@@ -9,7 +9,7 @@ import {
   LUAROCKS_VERSION,
 } from './devtools.js';
 import { componentDir, fileExists, inRepo, TREE, treeDir, treeProgram } from './paths.js';
-import { cachedSource, LUA_SOURCE, type LuaSource, toolCache } from './source.js';
+import { cachedSource, LUA_SOURCE, luarocksSource, type LuaSource, toolCache } from './source.js';
 import { EngineError } from '../../core/check.js';
 import type { InstallContext } from '../../core/pack.js';
 import type { ExecResult } from '../../exec/exec.js';
@@ -59,20 +59,23 @@ async function run(
   }
 }
 
-/** Lua's source tarball and the tool cache it is kept in. */
-export type LuaFetch = { readonly source: LuaSource; readonly cache: string };
+/** The archives hererocks builds Lua and LuaRocks from, and the tool cache they are kept in. */
+export type LuaFetch = { readonly sources: readonly LuaSource[]; readonly cache: string };
 
 /**
  * Builds Lua and LuaRocks into the tree with hererocks, which `tools.lock` pins, from the cached
- * copy of Lua's source tarball. hererocks gets a copy in a directory of its own: it writes the
- * LuaRocks archive there too, and a half-written one must never land in the shared cache.
+ * copies of their archives. hererocks gets the copies in a directory of its own and finds there
+ * every archive it would fetch, so it downloads nothing, and the shared cache holds only what
+ * `ensureDir` put in place whole.
  */
 async function buildTree(ctx: InstallContext, lua: LuaFetch): Promise<void> {
   const [uv, hererocks] = await Promise.all([ctx.tools.path('uv'), ctx.tools.path('hererocks')]);
-  const tarball = await cachedSource(ctx, lua.source, lua.cache);
   const downloads = await mkdtemp(join(tmpdir(), 'talos-lua-'));
   try {
-    await copyFile(tarball, join(downloads, lua.source.file));
+    for (const source of lua.sources) {
+      const archive = await cachedSource(ctx, source, lua.cache);
+      await copyFile(archive, join(downloads, source.file));
+    }
     await run(ctx, uv, hererocksArgs(hererocks, treeDir(ctx), downloads), componentDir(ctx));
   } finally {
     await rm(downloads, { recursive: true, force: true });
@@ -118,7 +121,7 @@ async function installProject(ctx: InstallContext, luarocks: string): Promise<vo
  */
 export async function install(
   ctx: InstallContext,
-  lua: LuaFetch = { source: LUA_SOURCE, cache: toolCache() },
+  lua: LuaFetch = { sources: [LUA_SOURCE, luarocksSource(ctx.os)], cache: toolCache() },
 ): Promise<void> {
   ctx.log.debug(`${inRepo(ctx.component.root, TREE)}: Lua ${LUA_VERSION}`);
   await buildTree(ctx, lua);
