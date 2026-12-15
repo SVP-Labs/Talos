@@ -141,13 +141,14 @@ group and merges in order.
   or waits for the owner (section 7).
 - **REQUEST_CHANGES:** the next round. Answer every finding with a commit or a reasoned reply;
   never resolve a thread you didn't address. Check, then push.
-- **A reply gets one more look.** When the PR's author or the owner replies in the thread of a
-  finding from the reviewer's latest REQUEST_CHANGES on the head, the reviewer reviews that
-  same head again, as the next round. It reads each finding with its replies and may accept a
-  reasoned reply instead of a change. Only findings posted as inline comments have a thread; a
-  finding in the review body alone is answered with a commit. Nothing else reviews a head
-  twice: not an approval or other review, not an edit, not a reply by anyone else, and not a
-  reply the reviewer has already looked at.
+- **A reply gets one more look.** While the reviewer's latest review of the head requests
+  changes, a reply by the PR's author or the owner in the thread of one of its findings on that
+  head makes it review the same head again, as the next round. It reads each finding with the
+  replies posted since it last looked, and may accept a reasoned reply instead of a change. A
+  reply posted while it looks gets the look after. Only findings posted as inline comments have
+  a thread; a finding in the review body alone is answered with a commit. Nothing else reviews a
+  head twice: not an approval or other review, not an edit, not a reply by anyone else, and not
+  a reply the reviewer has already looked at, even by a look that ended without a verdict.
 - **At most five rounds** on one PR. A sixth would-be request isn't submitted: the reviewer
   labels the PR's issue `needs-human`, and `talos/review` shows the request it held back. Stop
   and tell the owner.

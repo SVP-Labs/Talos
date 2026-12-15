@@ -9,7 +9,6 @@ import {
   listIssueEvents,
   listPullCommits,
   listPullFiles,
-  listReviewComments,
   listReviews,
   repoProperties,
 } from './github.js';
@@ -22,8 +21,8 @@ import {
   reviewerOutcome,
   unadoptedFields,
 } from './report.js';
-import { type ReviewerDeps, type ReviewerRun, runReviewer } from './reviewer.js';
-import type { Pull } from './types.js';
+import { type ReviewerDeps, type ReviewerRun, runReviewer, type SecondLook } from './reviewer.js';
+import type { ListedReview, Pull } from './types.js';
 import { CONFIG_FILE, ConfigError } from '../config/load.js';
 import type { TalosConfig } from '../config/schema.js';
 import { PACKS } from '../core/registry.js';
@@ -182,7 +181,7 @@ async function gather(
   ctx: JobContext,
   target: Target,
   deps: ReviewDeps,
-): Promise<ReviewFacts> {
+): Promise<ReviewFacts & { readonly reviews: readonly ListedReview[] }> {
   const { repo } = ctx;
   const pull = await getPull(gh, repo, target.pr);
   const [config, files, reviews, commits, pullEvents, closing, properties, owners] =
@@ -250,6 +249,25 @@ async function publish(
   }
 }
 
+const LOOKING: CheckRunFields = {
+  status: 'in_progress',
+  output: {
+    title: 'The reviewer looks at the head again',
+    summary: 'Its findings on this head got replies: it reviews the head again with them.',
+  },
+};
+
+/** The reviewer's `talos/review` run on the head, for a second look there. */
+function secondLook(gh: GitHub, ctx: JobContext, headSha: string): SecondLook {
+  return {
+    latestRun: async () => {
+      const filter = { name: CHECK_NAME, app: ctx.who.reviewer };
+      return (await listCheckRuns(gh, ctx.repo, headSha, filter)).at(0);
+    },
+    begin: () => publish(gh, ctx, headSha, LOOKING),
+  };
+}
+
 async function decideAndPublish(
   gh: GitHub,
   ctx: JobContext,
@@ -262,11 +280,7 @@ async function decideAndPublish(
   }
   const run: ReviewerRun | undefined =
     target.group === undefined
-      ? await runReviewer(
-          gh,
-          { ...facts, comments: await listReviewComments(gh, ctx.repo, facts.pull.number) },
-          deps,
-        )
+      ? await runReviewer(gh, facts, deps, secondLook(gh, ctx, facts.pull.headSha))
       : undefined;
   const decision = decide(decisionInput(facts, run));
   const state: DecisionState =

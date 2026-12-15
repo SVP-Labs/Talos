@@ -55,6 +55,7 @@ export type FakeComment = {
   pull_request_review_id: number | null;
   in_reply_to_id?: number;
   user: FakeUser | null;
+  created_at: string;
   path: string;
   line: number | null;
   body: string;
@@ -146,12 +147,18 @@ export class FakePrGitHub {
       pull_request_review_id: null,
       ...(inReplyTo === undefined ? {} : { in_reply_to_id: inReplyTo }),
       user,
+      created_at: this.now,
       path: 'src/a/util.ts',
       line: 2,
       body,
     };
     this.comments.set(n, [...(this.comments.get(n) ?? []), comment]);
     return comment;
+  }
+
+  /** Moves the clock a minute on, so what happens next is later than what came before. */
+  tick(): void {
+    this.now = new Date(Date.parse(this.now) + 60_000).toISOString().replace('.000Z', 'Z');
   }
 
   /** The writes made, as `METHOD path`. */
@@ -280,7 +287,7 @@ export class FakePrGitHub {
       side: 'RIGHT',
       body: comment.body,
       commit_id: HEAD,
-      created_at: this.now,
+      created_at: comment.created_at,
       author_association: 'NONE',
     };
   }

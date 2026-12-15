@@ -1,5 +1,5 @@
 import type { ReviewerState } from './conditions.js';
-import { type ReviewComment, submitReview } from './github.js';
+import { listReviewComments, type ReviewComment, submitReview } from './github.js';
 import { defused, type Finding, parseHeader, reviewBody, type Verdict } from './header.js';
 import { fileChange } from './integrity.js';
 import type { ModelResult, ReviewModel } from './model.js';
@@ -11,8 +11,9 @@ import {
   type PromptInput,
   readable,
 } from './prompt.js';
-import type { Pull, PullFile, Review, ThreadComment } from './types.js';
+import type { ListedReview, Pull, PullFile, Review, ThreadComment } from './types.js';
 import { type GitHub, GitHubError } from '../github/api.js';
+import type { CheckRun } from '../github/checks.js';
 import { readFileAt } from '../github/contents.js';
 import { DEPENDABOT, type Identities, sameLogin } from '../github/identities.js';
 import { addLabels } from '../ticket/github.js';
@@ -47,9 +48,7 @@ export type ReviewerFacts = {
   readonly agentsOn: boolean;
   readonly pull: Pull;
   readonly files: readonly PullFile[];
-  readonly reviews: readonly Review[];
-  /** The PR's inline review comments: the reviewer's findings and the replies to them. */
-  readonly comments: readonly ThreadComment[];
+  readonly reviews: readonly ListedReview[];
   /** The one issue the PR closes in this repository, when it closes exactly one. */
   readonly issue: Issue | undefined;
 };
@@ -60,16 +59,24 @@ export type ReviewerDeps = {
   engineering(): Promise<string>;
 };
 
-function byReviewer(reviews: readonly Review[], reviewer: string): Review[] {
+/** What a second look at a head needs from `talos/review`'s check run there. */
+export type SecondLook = {
+  /** The reviewer's latest `talos/review` run on the head, when there is one. */
+  latestRun(): Promise<Pick<CheckRun, 'started_at' | 'completed_at'> | undefined>;
+  /** Marks `talos/review` in progress on the head as a second look starts. */
+  begin(): Promise<void>;
+};
+
+function byReviewer<R extends Review>(reviews: readonly R[], reviewer: string): R[] {
   return reviews.filter((r) => sameLogin(r.author, reviewer) && r.state !== 'PENDING');
 }
 
 /** The reviewer's latest review of the head commit. */
-export function reviewOfHead(
-  reviews: readonly Review[],
+export function reviewOfHead<R extends Review>(
+  reviews: readonly R[],
   reviewer: string,
   head: string,
-): Review | undefined {
+): R | undefined {
   return byReviewer(reviews, reviewer)
     .filter((r) => r.commitId === head)
     .at(-1);
@@ -116,7 +123,8 @@ function stateOfReview(review: Review, requested: number): ReviewerState {
 
 /**
  * Where the reviewer stands on the head, from its reviews and this run's outcome. A run that
- * looked at a head it had reviewed before, and left no review, outranks that earlier review.
+ * looked at a head it had reviewed before, and left no review, outranks that earlier review, and
+ * so does a `needs-human` label over a request for changes.
  */
 export function reviewerState(input: StateInput): ReviewerState {
   if (!input.agentsOn) return { kind: 'off' };
@@ -125,7 +133,8 @@ export function reviewerState(input: StateInput): ReviewerState {
   if (run?.kind === 'no-verdict') return { kind: 'no-verdict', reason: run.reason };
   const review = reviewOfHead(input.reviews, input.reviewer, input.head);
   if (review !== undefined) {
-    return stateOfReview(review, requestedRounds(input.reviews, input.reviewer));
+    const state = stateOfReview(review, requestedRounds(input.reviews, input.reviewer));
+    return state.kind === 'changes' && input.waitsForPerson ? { kind: 'needs-human' } : state;
   }
   if (input.waitsForPerson) return { kind: 'needs-human' };
   if (run?.kind === 'skipped') return { kind: 'waiting', reason: run.reason };
@@ -138,39 +147,66 @@ export type AnsweredFinding = {
 };
 
 /**
- * The reviewer's findings that the PR's author or the owner replied to, when its latest review
- * of the head requests changes. Its next review of the head supersedes them, so a reply counts
- * once: replies to an earlier review's findings never start another look.
+ * When the reviewer last looked at the head, in milliseconds: when its latest `talos/review` run
+ * there started, which a second look opens before it reads the replies, unless that run ended
+ * before its latest review of the head, whose job then left no run of its own.
  */
-export function answeredFindings(
-  facts: Pick<ReviewerFacts, 'pull' | 'who' | 'reviews' | 'comments'>,
-): AnsweredFinding[] {
-  const { pull, who, comments } = facts;
-  const review = reviewOfHead(facts.reviews, who.reviewer, pull.headSha);
-  if (review?.state !== 'CHANGES_REQUESTED' || review.id === undefined) return [];
+export function lastLook(
+  review: Review,
+  run: Pick<CheckRun, 'started_at' | 'completed_at'> | undefined,
+): number {
+  const reviewed = Date.parse(review.submittedAt ?? '');
+  const started = Date.parse(run?.started_at ?? '');
+  const ended = run?.completed_at == null ? Infinity : Date.parse(run.completed_at);
+  return Number.isNaN(started) || ended < reviewed ? reviewed : started;
+}
+
+type ReplyInput = Pick<ReviewerFacts, 'pull' | 'who' | 'reviews'> & {
+  readonly comments: readonly ThreadComment[];
+  /** When the reviewer last looked at the head, as `lastLook` gives it. */
+  readonly since: number;
+};
+
+/**
+ * The reviewer's findings on the head, from any of its reviews there, with the replies the PR's
+ * author or the owner posted since it last looked. GitHub's times have whole seconds, so a reply
+ * in the second a look started counts: it gets a look rather than none.
+ */
+export function answeredFindings(input: ReplyInput): AnsweredFinding[] {
+  const { pull, who, comments } = input;
+  const ofHead = new Set(
+    byReviewer(input.reviews, who.reviewer)
+      .filter((r) => r.commitId === pull.headSha)
+      .map((r) => r.id),
+  );
   const findings = comments.filter(
-    (c) => c.reviewId === review.id && c.replyTo === undefined && sameLogin(c.author, who.reviewer),
+    (c) =>
+      c.reviewId !== undefined &&
+      ofHead.has(c.reviewId) &&
+      c.replyTo === undefined &&
+      sameLogin(c.author, who.reviewer),
   );
   const answers = (c: ThreadComment) =>
-    sameLogin(c.author, pull.author) || sameLogin(c.author, who.owner);
+    (sameLogin(c.author, pull.author) || sameLogin(c.author, who.owner)) &&
+    Date.parse(c.createdAt ?? '') >= input.since;
   return findings.flatMap((finding) => {
     const replies = comments.filter((c) => c.replyTo === finding.id && answers(c));
     return replies.length === 0 ? [] : [{ finding, replies }];
   });
 }
 
-/** Why the reviewer doesn't review now, or `undefined` when it should. */
-export function notToReview(facts: ReviewerFacts): ReviewerRun | undefined {
+/**
+ * Why the reviewer doesn't review now, or `undefined` when it should. `replied` says replies to
+ * its findings wait for a look at a head it already reviewed.
+ */
+export function notToReview(facts: ReviewerFacts, replied = false): ReviewerRun | undefined {
   const { pull, who } = facts;
   if (!facts.agentsOn) return { kind: 'skipped', reason: 'agents are off here' };
   if (pull.state !== 'open') return { kind: 'skipped', reason: 'the PR is closed' };
   if (pull.draft) {
     return { kind: 'skipped', reason: 'the PR is a draft; the review starts when it is ready' };
   }
-  if (
-    reviewOfHead(facts.reviews, who.reviewer, pull.headSha) !== undefined &&
-    answeredFindings(facts).length === 0
-  ) {
+  if (!replied && reviewOfHead(facts.reviews, who.reviewer, pull.headSha) !== undefined) {
     return { kind: 'skipped', reason: 'it already reviewed the head' };
   }
   if (waitsForPerson(facts)) return { kind: 'needs-human' };
@@ -179,6 +215,28 @@ export function notToReview(facts: ReviewerFacts): ReviewerRun | undefined {
     return { kind: 'skipped', reason: "the PR's author is not a member or collaborator" };
   }
   return undefined;
+}
+
+/**
+ * The replies a second look at the head answers. The comments are read only when the reviewer
+ * would review and its latest review of the head requests changes, and read again once the look
+ * has started, so a reply posted meanwhile is either shown now or left for the next look.
+ */
+async function dueReplies(
+  gh: GitHub,
+  facts: ReviewerFacts,
+  look: SecondLook,
+): Promise<AnsweredFinding[]> {
+  const review = reviewOfHead(facts.reviews, facts.who.reviewer, facts.pull.headSha);
+  if (review?.state !== 'CHANGES_REQUESTED' || notToReview(facts, true) !== undefined) return [];
+  const since = lastLook(review, await look.latestRun());
+  const read = async () => {
+    const comments = await listReviewComments(gh, facts.repo, facts.pull.number);
+    return answeredFindings({ ...facts, comments, since });
+  };
+  if ((await read()).length === 0) return [];
+  await look.begin();
+  return read();
 }
 
 /** The lines of the head each changed file's diff shows, where an inline comment can sit. */
@@ -241,6 +299,7 @@ async function askModel(
   gh: GitHub,
   facts: ReviewerFacts,
   deps: ReviewerDeps,
+  replies: readonly AnsweredFinding[],
 ): Promise<ModelResult> {
   const [rubric, engineering, claudeMd, contents] = await Promise.all([
     deps.rubric(),
@@ -258,7 +317,7 @@ async function askModel(
         ? undefined
         : { number: issue.number, title: issue.title, body: issue.body },
     contents,
-    answered: answered(answeredFindings(facts)),
+    answered: answered(replies),
     rubric,
     engineering,
     claudeMd,
@@ -274,6 +333,7 @@ async function judge(
   gh: GitHub,
   facts: ReviewerFacts,
   deps: ReviewerDeps,
+  replies: readonly AnsweredFinding[],
 ): Promise<Judged | string> {
   const tooLarge = oversize(facts.files, facts.pull.changedFiles);
   if (tooLarge !== undefined) {
@@ -284,7 +344,7 @@ async function judge(
       findings: [{ body: finding }],
     };
   }
-  const result = await askModel(gh, facts, deps);
+  const result = await askModel(gh, facts, deps, replies);
   if (!result.ok) return result.reason;
   const { verdict, summary, comments } = result.answer;
   return { verdict, summary, findings: comments };
@@ -317,10 +377,12 @@ export async function runReviewer(
   gh: GitHub,
   facts: ReviewerFacts,
   deps: ReviewerDeps,
+  look: SecondLook,
 ): Promise<ReviewerRun> {
-  const skip = notToReview(facts);
+  const replies = await dueReplies(gh, facts, look);
+  const skip = notToReview(facts, replies.length > 0);
   if (skip !== undefined) return skip;
-  const judged = await judge(gh, facts, deps);
+  const judged = await judge(gh, facts, deps, replies);
   if (typeof judged === 'string') return { kind: 'no-verdict', reason: judged };
   const prior = requestedRounds(facts.reviews, facts.who.reviewer);
   const header = { verdict: judged.verdict, round: prior + 1, findings: judged.findings.length };

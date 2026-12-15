@@ -2,10 +2,10 @@ import { z } from 'zod';
 import type {
   ClosingIssue,
   IssueEvent,
+  ListedReview,
   Pull,
   PullCommit,
   PullFile,
-  Review,
   ThreadComment,
 } from './types.js';
 import type { GitHub } from '../github/api.js';
@@ -84,7 +84,7 @@ const reviewSchema = z.object({
   body: z.string().nullable().optional(),
 });
 
-function toReview(raw: z.infer<typeof reviewSchema>): Review {
+function toReview(raw: z.infer<typeof reviewSchema>): ListedReview {
   return {
     id: raw.id,
     author: raw.user?.login,
@@ -96,7 +96,7 @@ function toReview(raw: z.infer<typeof reviewSchema>): Review {
 }
 
 /** Every review on the PR, oldest first. */
-export async function listReviews(gh: GitHub, repo: string, n: number): Promise<Review[]> {
+export async function listReviews(gh: GitHub, repo: string, n: number): Promise<ListedReview[]> {
   const raw = await gh.paginate<unknown>(`repos/${repo}/pulls/${n}/reviews`);
   return z.array(reviewSchema).parse(raw).map(toReview);
 }
@@ -106,6 +106,7 @@ const commentSchema = z.object({
   pull_request_review_id: z.number().int().nullable().optional(),
   in_reply_to_id: z.number().int().optional(),
   user,
+  created_at: z.string().nullable().optional(),
   path: z.string(),
   line: z.number().int().nullable().optional(),
   body: z.string(),
@@ -126,6 +127,7 @@ export async function listReviewComments(
       reviewId: c.pull_request_review_id ?? undefined,
       replyTo: c.in_reply_to_id,
       author: c.user?.login,
+      createdAt: c.created_at ?? undefined,
       path: c.path,
       line: c.line ?? undefined,
       body: c.body,
@@ -286,7 +288,7 @@ export async function submitReview(
   repo: string,
   n: number,
   review: ReviewSubmission,
-): Promise<Review> {
+): Promise<ListedReview> {
   const raw = await gh.request<unknown>('POST', `repos/${repo}/pulls/${n}/reviews`, {
     body: {
       commit_id: review.commitId,

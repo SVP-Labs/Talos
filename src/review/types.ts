@@ -4,8 +4,6 @@
  */
 
 export type Review = {
-  /** GitHub's id for the review, which its inline comments carry. */
-  readonly id?: number;
   readonly author: string | undefined;
   /** `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED` or `PENDING`. */
   readonly state: string;
@@ -15,6 +13,9 @@ export type Review = {
   readonly body: string;
 };
 
+/** A review as GitHub lists or returns it, with the id its inline comments carry. */
+export type ListedReview = Review & { readonly id: number };
+
 /** An inline review comment: the first comment of a thread, or a reply in it. */
 export type ThreadComment = {
   readonly id: number;
@@ -23,6 +24,7 @@ export type ThreadComment = {
   /** For a reply, the thread's first comment. */
   readonly replyTo: number | undefined;
   readonly author: string | undefined;
+  readonly createdAt: string | undefined;
   readonly path: string;
   readonly line: number | undefined;
   readonly body: string;

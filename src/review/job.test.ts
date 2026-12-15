@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultReviewDeps, pullOfQueueRef, reviewJob, reviewJobWith, routeEvent } from './job.js';
-import type { ModelResult } from './model.js';
+import type { ModelResult, ReviewModel } from './model.js';
 import { app, BASE, type FakePrGitHub, type FakeUser, HEAD, person } from './test/fake.js';
 import {
   APPROVE,
@@ -651,17 +651,23 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     },
   });
 
-  /** The reviewer's request on the head, and the id of its one inline finding. */
+  /** The reviewer's request on the head, and the id of its one inline finding, a minute ago. */
   async function requested(fake: FakePrGitHub, body = 'Name the constant.'): Promise<number> {
     await reviewJobWith(jobContext(fake), deps(fakeModel(finding(body))));
+    fake.tick();
     const id = fake.comments.get(PR)?.findLast((c) => c.body === body)?.id;
     if (id === undefined) throw new Error('no finding');
     return id;
   }
 
-  /** One run of the job on a review event from `user`, as an inline reply sends. */
-  async function runOn(fake: FakePrGitHub, user: FakeUser, association: string, answer = APPROVE) {
-    const model = fakeModel(answer);
+  /** One run of the job a minute on, on a review event from `user`, as an inline reply sends. */
+  async function runOn<M extends ReviewModel>(
+    fake: FakePrGitHub,
+    user: FakeUser,
+    association: string,
+    model: M,
+  ) {
+    fake.tick();
     const payload = reviewPayload(user.login, association, 'commented');
     const ctx = jobContext(fake, { event: 'pull_request_review', payload });
     const outcomes = await reviewJobWith(ctx, deps(model));
@@ -675,7 +681,7 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     const fake = debtScenario();
     const id = await requested(fake);
     fake.comment(PR, user, 'Line 1 names it already.', id);
-    const { model, outcomes } = await runOn(fake, user, assoc);
+    const { model, outcomes } = await runOn(fake, user, assoc, fakeModel(APPROVE));
     expect(model.prompts).toHaveLength(1);
     expect(model.prompts[0]?.user).toContain(
       [
@@ -705,14 +711,14 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
       })),
     );
     fake.comment(PR, app(THEA), 'Done.', await requested(fake));
-    const { outcomes } = await runOn(fake, app(THEA), 'NONE', finding('Still unnamed.'));
+    const { outcomes } = await runOn(fake, app(THEA), 'NONE', fakeModel(finding('Still unnamed.')));
     expect(outcomes[0]?.detail).toBe('five rounds already: labelled needs-human');
     expect(submitted(fake)).toHaveLength(1);
     expect(fake.bodies('POST', `repos/o/r/issues/${ISSUE}/labels`)).toEqual([
       { labels: ['needs-human'] },
     ]);
     expect(output(lastCheck(fake)).text).toContain('verdict=REQUEST_CHANGES round=6 findings=1');
-    const again = await runOn(fake, app(THEA), 'NONE');
+    const again = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
     expect(again.model.prompts).toEqual([]);
     expect(output(lastCheck(fake)).title).toContain('needs a person');
   });
@@ -733,7 +739,7 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     async (_, act, user, association = 'NONE') => {
       const fake = debtScenario();
       act(fake, await requested(fake));
-      const { model, outcomes } = await runOn(fake, user, association);
+      const { model, outcomes } = await runOn(fake, user, association, fakeModel(APPROVE));
       expect(model.prompts).toEqual([]);
       expect(outcomes[0]?.detail).toBe('it already reviewed the head');
     },
@@ -747,10 +753,67 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(model.prompts).toEqual([]);
   });
 
+  it('looks again for a reply posted while it looked', async () => {
+    const fake = debtScenario();
+    const id = await requested(fake);
+    fake.comment(PR, app(THEA), 'Named.', id);
+    const looking: ReviewModel = {
+      review: () => {
+        fake.tick();
+        fake.comment(PR, app(THEA), 'Also tested.', id);
+        fake.tick();
+        return Promise.resolve(finding('Name it better.'));
+      },
+    };
+    await runOn(fake, app(THEA), 'NONE', looking);
+    expect(fake.checkRuns.at(-1)?.status).toBe('completed');
+    const next = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(next.model.prompts).toHaveLength(1);
+    expect(next.model.prompts[0]?.user).toContain('Also tested.');
+    expect(next.model.prompts[0]?.user).not.toContain('Named.');
+  });
+
+  it('takes a look without a verdict as a look: a body edit then starts none', async () => {
+    const fake = debtScenario();
+    fake.comment(PR, app(THEA), 'Named.', await requested(fake));
+    const failed = fakeModel({ ok: false, reason: 'the model run did not finish' });
+    const first = await runOn(fake, app(THEA), 'NONE', failed);
+    expect(failed.prompts).toHaveLength(1);
+    expect(first.outcomes[0]?.result).toBe('failed');
+    fake.tick();
+    const model = fakeModel(APPROVE);
+    await reviewJobWith(jobContext(fake, { payload: pullPayload('edited') }), deps(model));
+    expect(model.prompts).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a draft',
+      (f: FakePrGitHub) => {
+        const pull = f.pulls.get(PR);
+        if (pull !== undefined) pull.draft = true;
+      },
+    ],
+    [
+      'a repository with agents off',
+      (f: FakePrGitHub) => {
+        f.properties['talos-agents'] = 'false';
+      },
+    ],
+  ])('reads no review comments on %s', async (_, change) => {
+    const fake = debtScenario();
+    fake.comment(PR, app(THEA), 'Named.', await requested(fake));
+    change(fake);
+    await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(fake.calls.filter((c) => c.path.startsWith(`repos/o/r/pulls/${PR}/comments`))).toEqual(
+      [],
+    );
+  });
+
   it('looks once per reply, and its own new review starts no run', async () => {
     const fake = debtScenario();
     fake.comment(PR, app(THEA), 'Named.', await requested(fake));
-    const second = await runOn(fake, app(THEA), 'NONE', finding('Name it better.'));
+    const second = await runOn(fake, app(THEA), 'NONE', fakeModel(finding('Name it better.')));
     expect(second.model.prompts).toHaveLength(1);
     const own = jobContext(fake, {
       event: 'pull_request_review',
@@ -759,11 +822,12 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(await reviewJobWith(own, deps(fakeModel(APPROVE)))).toEqual([
       { job: 'review', result: 'skipped', detail: "the reviewer's own review" },
     ]);
-    const stale = await runOn(fake, app(THEA), 'NONE');
+    const stale = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
     expect(stale.model.prompts).toEqual([]);
     const latest = fake.comments.get(PR)?.findLast((c) => c.body === 'Name it better.')?.id;
+    fake.tick();
     fake.comment(PR, app(THEA), 'Renamed in the body.', latest);
-    const third = await runOn(fake, app(THEA), 'NONE');
+    const third = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
     expect(third.model.prompts[0]?.user).toContain('Renamed in the body.');
     expect(third.model.prompts[0]?.user).not.toContain('Named.\n');
     expect(String(submitted(fake).at(-1)?.body)).toMatch(/ round=3 /);
