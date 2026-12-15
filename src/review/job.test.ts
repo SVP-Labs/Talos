@@ -677,6 +677,17 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     fake.comment(PR, user, 'Line 1 names it already.', id);
     const { model, outcomes } = await runOn(fake, user, assoc);
     expect(model.prompts).toHaveLength(1);
+    expect(model.prompts[0]?.user).toContain(
+      [
+        '### Your finding on `src/a/util.ts` line 2',
+        '',
+        '```text\nName the constant.\n```',
+        '',
+        `A reply from \`${user.login}\`:`,
+        '',
+        '```text\nLine 1 names it already.\n```',
+      ].join('\n'),
+    );
     expect(outcomes[0]).toEqual({ job: 'reviewer', result: 'done', detail: 'approved the head' });
     expect(String(submitted(fake)[1]?.body)).toMatch(/^talos-review\/1 verdict=APPROVE round=2 /);
     expect(lastCheck(fake).conclusion).toBe('success');

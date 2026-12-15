@@ -3,7 +3,14 @@ import { type ReviewComment, submitReview } from './github.js';
 import { defused, type Finding, parseHeader, reviewBody, type Verdict } from './header.js';
 import { fileChange } from './integrity.js';
 import type { ModelResult, ReviewModel } from './model.js';
-import { buildPrompt, LIMITS, oversize, type PromptInput, readable } from './prompt.js';
+import {
+  type Answered,
+  buildPrompt,
+  LIMITS,
+  oversize,
+  type PromptInput,
+  readable,
+} from './prompt.js';
 import type { Pull, PullFile, Review, ThreadComment } from './types.js';
 import { type GitHub, GitHubError } from '../github/api.js';
 import { readFileAt } from '../github/contents.js';
@@ -221,6 +228,15 @@ async function contentsAtHead(gh: GitHub, facts: ReviewerFacts): Promise<PromptI
   return contents;
 }
 
+function answered(threads: readonly AnsweredFinding[]): Answered[] {
+  return threads.map(({ finding, replies }) => ({
+    path: finding.path,
+    line: finding.line,
+    finding: finding.body,
+    replies: replies.map((r) => ({ author: r.author, body: r.body })),
+  }));
+}
+
 async function askModel(
   gh: GitHub,
   facts: ReviewerFacts,
@@ -242,6 +258,7 @@ async function askModel(
         ? undefined
         : { number: issue.number, title: issue.title, body: issue.body },
     contents,
+    answered: answered(answeredFindings(facts)),
     rubric,
     engineering,
     claudeMd,
