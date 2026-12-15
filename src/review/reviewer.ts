@@ -62,7 +62,7 @@ export type ReviewerDeps = {
 export type SecondLook = {
   /** The runs earlier second looks opened on the head. */
   looks(): Promise<readonly LookRun[]>;
-  /** Opens a run on the head, marked as a second look's, before the look reads the replies. */
+  /** Opens a new run on the head, marked as a second look's, before the look reads replies. */
   begin(): Promise<void>;
 };
 

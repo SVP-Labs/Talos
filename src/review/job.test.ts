@@ -820,6 +820,37 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(next.model.prompts[0]?.user).toContain('Named already.');
   });
 
+  it('opens a run of its own for a look, never one left in progress', async () => {
+    const fake = debtScenario();
+    const id = await requested(fake);
+    fake.checkRuns.push({
+      id: 77,
+      name: 'talos/review',
+      head_sha: HEAD,
+      status: 'in_progress',
+      conclusion: null,
+      started_at: fake.now,
+      completed_at: null,
+      external_id: null,
+      app: { id: 2, slug: 'talos-reviewer' },
+    });
+    fake.tick();
+    fake.comment(PR, app(THEA), 'Named.', id);
+    const look = await runOn(fake, app(THEA), 'NONE', fakeModel(finding('Name it better.')));
+    expect(look.model.prompts).toHaveLength(1);
+    expect(fake.checkRuns.find((r) => r.id === 77)).toMatchObject({
+      status: 'completed',
+      conclusion: 'skipped',
+    });
+    const again = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(again.model.prompts).toEqual([]);
+    fake.tick();
+    const latest = fake.comments.get(PR)?.findLast((c) => c.body === 'Name it better.')?.id;
+    fake.comment(PR, app(THEA), 'Renamed.', latest);
+    const next = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(next.model.prompts[0]?.user).toContain('Renamed.');
+  });
+
   it('takes a look without a verdict as a look: a body edit then starts none', async () => {
     const fake = debtScenario();
     fake.comment(PR, app(THEA), 'Named.', await requested(fake));

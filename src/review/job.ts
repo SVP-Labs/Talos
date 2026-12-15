@@ -31,6 +31,7 @@ import { PACKS } from '../core/registry.js';
 import { exec } from '../exec/exec.js';
 import { type GitHub, GitHubError } from '../github/api.js';
 import {
+  type CheckRun,
   type CheckRunFields,
   createCheckRun,
   listCheckRuns,
@@ -229,6 +230,19 @@ function safeDetail(error: unknown): string {
     : 'an error while reading the PR';
 }
 
+/** The reviewer's `talos/review` run still in progress on a commit, when there is one. */
+async function openRun(
+  gh: GitHub,
+  ctx: JobContext,
+  headSha: string,
+): Promise<CheckRun | undefined> {
+  const runs = await listCheckRuns(gh, ctx.repo, headSha, {
+    name: CHECK_NAME,
+    app: ctx.who.reviewer,
+  });
+  return runs.find((run) => run.status !== 'completed');
+}
+
 /**
  * Publishes `talos/review` on a commit: into the reviewer's run still in progress there, so a
  * commit never keeps a waiting run behind a newer one, or as a new run where none is.
@@ -239,11 +253,7 @@ async function publish(
   headSha: string,
   fields: CheckRunFields,
 ): Promise<void> {
-  const runs = await listCheckRuns(gh, ctx.repo, headSha, {
-    name: CHECK_NAME,
-    app: ctx.who.reviewer,
-  });
-  const open = runs.find((run) => run.status !== 'completed');
+  const open = await openRun(gh, ctx, headSha);
   if (open === undefined) {
     await createCheckRun(gh, ctx.repo, { name: CHECK_NAME, headSha, ...fields });
   } else {
@@ -260,11 +270,30 @@ const LOOKING: CheckRunFields = {
   },
 };
 
+const REPLACED: CheckRunFields = {
+  conclusion: 'skipped',
+  output: {
+    title: 'Replaced by a newer talos/review run',
+    summary: 'The reviewer opened a new run on this head to look at it again.',
+  },
+};
+
+/**
+ * Opens a new run for a second look, never reusing one: GitHub keeps a run's first `started_at`,
+ * and the look's own start is when it reads the replies. A run still in progress on the head is
+ * completed first, so the head keeps no waiting run behind the new one.
+ */
+async function openLook(gh: GitHub, ctx: JobContext, headSha: string): Promise<void> {
+  const open = await openRun(gh, ctx, headSha);
+  if (open !== undefined) await updateCheckRun(gh, ctx.repo, open.id, REPLACED);
+  await createCheckRun(gh, ctx.repo, { name: CHECK_NAME, headSha, ...LOOKING });
+}
+
 /** The reviewer's `talos/review` runs on the head, for a second look there. */
 function secondLook(gh: GitHub, ctx: JobContext, headSha: string): SecondLook {
   return {
     looks: () => listLookRuns(gh, ctx.repo, headSha, { name: CHECK_NAME, app: ctx.who.reviewer }),
-    begin: () => publish(gh, ctx, headSha, LOOKING),
+    begin: () => openLook(gh, ctx, headSha),
   };
 }
 
