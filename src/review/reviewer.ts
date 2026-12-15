@@ -1,5 +1,5 @@
 import type { ReviewerState } from './conditions.js';
-import { listReviewComments, type ReviewComment, submitReview } from './github.js';
+import { listReviewComments, type LookRun, type ReviewComment, submitReview } from './github.js';
 import { defused, type Finding, parseHeader, reviewBody, type Verdict } from './header.js';
 import { fileChange } from './integrity.js';
 import type { ModelResult, ReviewModel } from './model.js';
@@ -13,7 +13,6 @@ import {
 } from './prompt.js';
 import type { ListedReview, Pull, PullFile, Review, ThreadComment } from './types.js';
 import { type GitHub, GitHubError } from '../github/api.js';
-import type { CheckRun } from '../github/checks.js';
 import { readFileAt } from '../github/contents.js';
 import { DEPENDABOT, type Identities, sameLogin } from '../github/identities.js';
 import { addLabels } from '../ticket/github.js';
@@ -59,11 +58,11 @@ export type ReviewerDeps = {
   engineering(): Promise<string>;
 };
 
-/** What a second look at a head needs from `talos/review`'s check run there. */
+/** What a second look at a head needs from `talos/review`'s check runs there. */
 export type SecondLook = {
-  /** The reviewer's latest `talos/review` run on the head, when there is one. */
-  latestRun(): Promise<Pick<CheckRun, 'started_at' | 'completed_at'> | undefined>;
-  /** Marks `talos/review` in progress on the head as a second look starts. */
+  /** The runs earlier second looks opened on the head. */
+  looks(): Promise<readonly LookRun[]>;
+  /** Opens a run on the head, marked as a second look's, before the look reads the replies. */
   begin(): Promise<void>;
 };
 
@@ -146,19 +145,25 @@ export type AnsweredFinding = {
   readonly replies: readonly ThreadComment[];
 };
 
+const time = (at: string | undefined): number => Date.parse(at ?? '');
+
 /**
- * When the reviewer last looked at the head, in milliseconds: when its latest `talos/review` run
- * there started, which a second look opens before it reads the replies, unless that run ended
- * before its latest review of the head, whose job then left no run of its own.
+ * When the reviewer last read the replies on the head, in milliseconds: the latest start of a run
+ * a second look opened, or the latest of its reviews there that no such run was open for, since
+ * a first review reads none. Runs that didn't look never count: they publish only once they end.
  */
-export function lastLook(
-  review: Review,
-  run: Pick<CheckRun, 'started_at' | 'completed_at'> | undefined,
-): number {
-  const reviewed = Date.parse(review.submittedAt ?? '');
-  const started = Date.parse(run?.started_at ?? '');
-  const ended = run?.completed_at == null ? Infinity : Date.parse(run.completed_at);
-  return Number.isNaN(started) || ended < reviewed ? reviewed : started;
+export function lastLook(reviews: readonly Review[], looks: readonly LookRun[]): number {
+  const during = (review: Review, look: LookRun) =>
+    time(look.startedAt) <= time(review.submittedAt) &&
+    time(review.submittedAt) <=
+      (look.completedAt === undefined ? Infinity : time(look.completedAt));
+  const reads = [
+    ...looks.map((look) => time(look.startedAt)),
+    ...reviews
+      .filter((r) => !looks.some((look) => during(r, look)))
+      .map((r) => time(r.submittedAt)),
+  ];
+  return Math.max(-Infinity, ...reads.filter((t) => !Number.isNaN(t)));
 }
 
 type ReplyInput = Pick<ReviewerFacts, 'pull' | 'who' | 'reviews'> & {
@@ -188,7 +193,7 @@ export function answeredFindings(input: ReplyInput): AnsweredFinding[] {
   );
   const answers = (c: ThreadComment) =>
     (sameLogin(c.author, pull.author) || sameLogin(c.author, who.owner)) &&
-    Date.parse(c.createdAt ?? '') >= input.since;
+    time(c.createdAt) >= input.since;
   return findings.flatMap((finding) => {
     const replies = comments.filter((c) => c.replyTo === finding.id && answers(c));
     return replies.length === 0 ? [] : [{ finding, replies }];
@@ -220,18 +225,21 @@ export function notToReview(facts: ReviewerFacts, replied = false): ReviewerRun 
 /**
  * The replies a second look at the head answers. The comments are read only when the reviewer
  * would review and its latest review of the head requests changes, and read again once the look
- * has started, so a reply posted meanwhile is either shown now or left for the next look.
+ * has opened its run. A reply posted after that start is left for the next look, and a run that
+ * doesn't look moves no look time, so a reply posted while it runs is left there too.
  */
 async function dueReplies(
   gh: GitHub,
   facts: ReviewerFacts,
   look: SecondLook,
 ): Promise<AnsweredFinding[]> {
-  const review = reviewOfHead(facts.reviews, facts.who.reviewer, facts.pull.headSha);
+  const { reviews, who, pull } = facts;
+  const review = reviewOfHead(reviews, who.reviewer, pull.headSha);
   if (review?.state !== 'CHANGES_REQUESTED' || notToReview(facts, true) !== undefined) return [];
-  const since = lastLook(review, await look.latestRun());
+  const ofHead = byReviewer(reviews, who.reviewer).filter((r) => r.commitId === pull.headSha);
+  const since = lastLook(ofHead, await look.looks());
   const read = async () => {
-    const comments = await listReviewComments(gh, facts.repo, facts.pull.number);
+    const comments = await listReviewComments(gh, facts.repo, pull.number);
     return answeredFindings({ ...facts, comments, since });
   };
   if ((await read()).length === 0) return [];

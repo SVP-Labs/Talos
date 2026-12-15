@@ -9,7 +9,9 @@ import {
   listIssueEvents,
   listPullCommits,
   listPullFiles,
+  listLookRuns,
   listReviews,
+  LOOK_RUN,
   repoProperties,
 } from './github.js';
 import { extensionFiles } from './guard.js';
@@ -251,19 +253,17 @@ async function publish(
 
 const LOOKING: CheckRunFields = {
   status: 'in_progress',
+  externalId: LOOK_RUN,
   output: {
     title: 'The reviewer looks at the head again',
     summary: 'Its findings on this head got replies: it reviews the head again with them.',
   },
 };
 
-/** The reviewer's `talos/review` run on the head, for a second look there. */
+/** The reviewer's `talos/review` runs on the head, for a second look there. */
 function secondLook(gh: GitHub, ctx: JobContext, headSha: string): SecondLook {
   return {
-    latestRun: async () => {
-      const filter = { name: CHECK_NAME, app: ctx.who.reviewer };
-      return (await listCheckRuns(gh, ctx.repo, headSha, filter)).at(0);
-    },
+    looks: () => listLookRuns(gh, ctx.repo, headSha, { name: CHECK_NAME, app: ctx.who.reviewer }),
     begin: () => publish(gh, ctx, headSha, LOOKING),
   };
 }

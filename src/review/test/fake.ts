@@ -124,6 +124,9 @@ export class FakePrGitHub {
     return github(login, { fetch: this.fetch });
   }
 
+  /** Runs as each call arrives, before it is answered: what happens while a job is running. */
+  before: ((call: Call) => void) | undefined;
+
   readonly fetch: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const raw = typeof init?.body === 'string' ? init.body : undefined;
@@ -134,6 +137,7 @@ export class FakePrGitHub {
       login: (new Headers(init?.headers).get('authorization') ?? '').replace(/^Bearer /, ''),
     };
     this.calls.push(call);
+    this.before?.(call);
     const failure = this.failures.get(`${call.method} ${url.pathname.slice(1)}`);
     if (failure !== undefined) return Promise.resolve(this.reply(failure, { message: 'failed' }));
     return Promise.resolve(this.route(call, url));
@@ -389,6 +393,7 @@ export class FakePrGitHub {
       conclusion: body.conclusion ?? null,
       started_at: this.now,
       completed_at: body.completed_at ?? null,
+      external_id: body.external_id ?? null,
       app: { id: 2, slug: 'talos-reviewer' },
     };
     this.checkRuns.push(run);
@@ -404,7 +409,8 @@ export class FakePrGitHub {
     }
     const runs = /^repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/.exec(path);
     if (call.method === 'GET' && runs?.[1] !== undefined) {
-      return this.listCheckRuns(runs[1], url.searchParams.get('check_name'));
+      const all = url.searchParams.get('filter') === 'all';
+      return this.listCheckRuns(runs[1], url.searchParams.get('check_name'), all);
     }
     return undefined;
   }
@@ -413,6 +419,7 @@ export class FakePrGitHub {
     const run = this.checkRuns.find((r) => r.id === id);
     if (run === undefined) return this.reply(404, { message: 'Not Found' });
     const body = record(call.body);
+    if (body.external_id !== undefined) run.external_id = body.external_id;
     if (body.conclusion !== undefined) {
       run.status = 'completed';
       run.conclusion = body.conclusion;
@@ -423,13 +430,12 @@ export class FakePrGitHub {
     return this.reply(200, run);
   }
 
-  /** The newest run of each name on a commit, as `filter=latest` lists them. */
-  private listCheckRuns(sha: string, name: string | null): Response {
-    const latest = new Map<unknown, Json>();
-    for (const run of this.checkRuns) {
-      if (run.head_sha === sha && (name === null || run.name === name)) latest.set(run.name, run);
-    }
-    const runs = [...latest.values()];
+  /** A commit's runs: every one for `filter=all`, else the newest of each name. */
+  private listCheckRuns(sha: string, name: string | null, all: boolean): Response {
+    const matching = this.checkRuns.filter(
+      (run) => run.head_sha === sha && (name === null || run.name === name),
+    );
+    const runs = all ? matching : [...new Map(matching.map((run) => [run.name, run])).values()];
     return this.reply(200, { total_count: runs.length, check_runs: runs });
   }
 

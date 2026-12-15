@@ -724,7 +724,6 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
   });
 
   it.each([
-    ['an approval by the owner', () => undefined, person(OWNER), 'OWNER'],
     ['a reply by anyone else', (f, id) => f.comment(PR, person('helper'), 'No.', id), app(THEA)],
     ["the reviewer's own reply", (f, id) => f.comment(PR, app(REVIEWER), 'Also.', id), app(THEA)],
     ['a comment replying to nothing', (f) => f.comment(PR, app(THEA), 'Hm.'), app(THEA)],
@@ -744,6 +743,24 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
       expect(outcomes[0]?.detail).toBe('it already reviewed the head');
     },
   );
+
+  it('never looks again on an approval by the owner', async () => {
+    const fake = debtScenario();
+    await requested(fake);
+    fake.reviews.get(PR)?.push({
+      user: person(OWNER),
+      state: 'APPROVED',
+      commit_id: HEAD,
+      submitted_at: fake.now,
+      body: '',
+    });
+    const model = fakeModel(APPROVE);
+    const payload = reviewPayload(OWNER, 'OWNER', 'approved');
+    const ctx = jobContext(fake, { event: 'pull_request_review', payload });
+    const outcomes = await reviewJobWith(ctx, deps(model));
+    expect(model.prompts).toEqual([]);
+    expect(outcomes[0]?.detail).toBe('it already reviewed the head');
+  });
 
   it('never looks again on an edit of the body or title', async () => {
     const fake = debtScenario();
@@ -771,6 +788,36 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
     expect(next.model.prompts).toHaveLength(1);
     expect(next.model.prompts[0]?.user).toContain('Also tested.');
     expect(next.model.prompts[0]?.user).not.toContain('Named.');
+  });
+
+  /** Posts a reply to the first finding as the next run is published, after `talos/review` read. */
+  function replyAsItPublishes(fake: FakePrGitHub, body: string): void {
+    fake.before = (call) => {
+      if (call.method !== 'POST' || call.path !== 'repos/o/r/check-runs') return;
+      fake.before = undefined;
+      fake.tick();
+      fake.comment(PR, app(THEA), body, fake.comments.get(PR)?.[0]?.id);
+      fake.tick();
+    };
+  }
+
+  it('looks at a reply posted while a run that does not look is in flight', async () => {
+    const fake = debtScenario();
+    await requested(fake);
+    replyAsItPublishes(fake, 'Fixed the body, and named it.');
+    const edit = fakeModel(APPROVE);
+    await reviewJobWith(jobContext(fake, { payload: pullPayload('edited') }), deps(edit));
+    expect(edit.prompts).toEqual([]);
+    const next = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(next.model.prompts[0]?.user).toContain('Fixed the body, and named it.');
+  });
+
+  it('looks at a reply posted between its first review and the run it publishes', async () => {
+    const fake = debtScenario();
+    replyAsItPublishes(fake, 'Named already.');
+    await reviewJobWith(jobContext(fake), deps(fakeModel(finding('Name the constant.'))));
+    const next = await runOn(fake, app(THEA), 'NONE', fakeModel(APPROVE));
+    expect(next.model.prompts[0]?.user).toContain('Named already.');
   });
 
   it('takes a look without a verdict as a look: a body edit then starts none', async () => {

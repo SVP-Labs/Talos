@@ -269,20 +269,25 @@ describe('notToReview', () => {
 
 describe('lastLook', () => {
   const at = (time: string) => Date.parse(time);
-  const reviewed = review({ submittedAt: '2026-10-23T10:00:00Z' });
+  const first = review({ submittedAt: '2026-10-23T10:00:00Z' });
+  const second = review({ submittedAt: '2026-10-23T11:05:00Z' });
+  const look = { startedAt: '2026-10-23T11:00:00Z', completedAt: '2026-10-23T11:05:00Z' };
 
-  it('takes the start of its latest run on the head, which a second look opens first', () => {
-    const run = { started_at: '2026-10-23T09:00:00Z', completed_at: '2026-10-23T10:01:00Z' };
-    expect(lastLook(reviewed, run)).toBe(at('2026-10-23T09:00:00Z'));
-    expect(lastLook(reviewed, { started_at: '2026-10-23T11:00:00Z', completed_at: null })).toBe(
+  it('takes a first review, which reads no replies, as the moment it looked', () => {
+    expect(lastLook([first], [])).toBe(at('2026-10-23T10:00:00Z'));
+  });
+
+  it('takes the start of a second look for the review it submitted', () => {
+    expect(lastLook([first, second], [look])).toBe(at('2026-10-23T11:00:00Z'));
+    expect(lastLook([first], [{ startedAt: look.startedAt, completedAt: undefined }])).toBe(
       at('2026-10-23T11:00:00Z'),
     );
   });
 
-  it('takes the review when no run outlasted it', () => {
-    expect(lastLook(reviewed, undefined)).toBe(at('2026-10-23T10:00:00Z'));
-    const older = { started_at: '2026-10-23T09:00:00Z', completed_at: '2026-10-23T09:30:00Z' };
-    expect(lastLook(reviewed, older)).toBe(at('2026-10-23T10:00:00Z'));
+  it('takes a review after every second look, and knows no look without a time', () => {
+    const later = review({ submittedAt: '2026-10-23T12:00:00Z' });
+    expect(lastLook([first, second, later], [look])).toBe(at('2026-10-23T12:00:00Z'));
+    expect(lastLook([review({ submittedAt: undefined })], [])).toBe(-Infinity);
   });
 });
 
@@ -340,7 +345,7 @@ describe('answeredFindings', () => {
   });
 });
 
-const NO_LOOK = { latestRun: () => Promise.resolve(undefined), begin: () => Promise.resolve() };
+const NO_LOOK = { looks: () => Promise.resolve([]), begin: () => Promise.resolve() };
 
 describe('runReviewer', () => {
   it("names the PR's author in the prompt, as GitHub reports the login", async () => {

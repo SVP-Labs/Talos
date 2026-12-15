@@ -134,6 +134,48 @@ export async function listReviewComments(
     }));
 }
 
+/**
+ * The `external_id` a second look gives the `talos/review` run it opens: later runs on the head
+ * are created without it, and updating a run keeps it.
+ */
+export const LOOK_RUN = 'talos-review-look';
+
+const lookRunSchema = z.object({
+  external_id: z.string().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+  completed_at: z.string().nullable().optional(),
+  app: z.object({ slug: z.string().optional() }).nullable().optional(),
+});
+
+/** A run a second look opened: when it started, before it read the replies, and when it ended. */
+export type LookRun = {
+  readonly startedAt: string | undefined;
+  readonly completedAt: string | undefined;
+};
+
+/** Every run a second look opened on a commit, under the check's name and by the App's slug. */
+export async function listLookRuns(
+  gh: GitHub,
+  repo: string,
+  sha: string,
+  check: { readonly name: string; readonly app: string },
+): Promise<LookRun[]> {
+  const query = new URLSearchParams({ check_name: check.name, filter: 'all' });
+  const raw = await gh.paginate<unknown>(
+    `repos/${repo}/commits/${sha}/check-runs?${query.toString()}`,
+    'check_runs',
+  );
+  const slug = check.app.replace(/\[bot\]$/, '');
+  return z
+    .array(lookRunSchema)
+    .parse(raw)
+    .filter((run) => run.external_id === LOOK_RUN && run.app?.slug === slug)
+    .map((run) => ({
+      startedAt: run.started_at ?? undefined,
+      completedAt: run.completed_at ?? undefined,
+    }));
+}
+
 const commitSchema = z.object({
   sha: z.string(),
   commit: z.object({
