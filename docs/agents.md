@@ -18,7 +18,8 @@ check      talos check --json before every push           three tries, then ask 
 draft      a draft PR on the first push                   the gate checks the latest commit
 ready      squash, check every commit, push once,         the gate checks every commit;
            mark ready, arm auto-merge                     the reviewer reviews the head
-review     at most five rounds of REQUEST_CHANGES         answered with new commits
+review     at most five rounds of REQUEST_CHANGES         answered with new commits, or a
+                                                          reply in a finding's thread
 approve    the owner, by card or on GitHub,               or the debt-and-chore exception
            unless the PR is debt or chore work
 land       the merge queue                                no one merges by hand
@@ -133,12 +134,20 @@ group and merges in order.
 
 ## 6. Review rounds
 
-- The reviewer reviews a ready PR once per head commit, where agents are on. Its review opens
-  with a `talos-review/1` line (below), then a one-line summary and up to 20 findings.
+- The reviewer reviews a ready PR once per head commit, where agents are on, and once more on
+  the same head when a finding gets a reply (below). Its review opens with a `talos-review/1`
+  line (below), then a one-line summary and up to 20 findings.
 - **APPROVE:** nothing to change. `talos/review` now passes on its own for debt and chore work,
   or waits for the owner (section 7).
 - **REQUEST_CHANGES:** the next round. Answer every finding with a commit or a reasoned reply;
   never resolve a thread you didn't address. Check, then push.
+- **A reply gets one more look.** When the PR's author or the owner replies in the thread of a
+  finding from the reviewer's latest REQUEST_CHANGES on the head, the reviewer reviews that
+  same head again, as the next round. It reads each finding with its replies and may accept a
+  reasoned reply instead of a change. Only findings posted as inline comments have a thread; a
+  finding in the review body alone is answered with a commit. Nothing else reviews a head
+  twice: not an approval or other review, not an edit, not a reply by anyone else, and not a
+  reply the reviewer has already looked at.
 - **At most five rounds** on one PR. A sixth would-be request isn't submitted: the reviewer
   labels the PR's issue `needs-human`, and `talos/review` shows the request it held back. Stop
   and tell the owner.
