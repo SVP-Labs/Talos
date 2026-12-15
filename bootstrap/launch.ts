@@ -13,11 +13,12 @@
  * prints npm's messages only where nothing else says why it refused, since they can name things a
  * public log must not show: when it refuses it prints one line of its own, and when signatures
  * fail, the name, version and error code of each package npm objects to, once each has matched
- * the shape npm gives it. Only when no audit left a report it could read does the line end with
- * the last `STDERR_TAIL` characters of npm's stderr, on one line, with no control characters. The
- * install's directory holds Talos and nothing of the repository it runs for. Neither npm
- * nor git is looked up on PATH: npm is the one beside the running Node, and HEAD is read from the
- * checkout's files.
+ * the shape npm gives it. When the last audit left no report it could read, even after an earlier
+ * one did, the line ends with the last `STDERR_TAIL` characters of that audit's stderr, on one
+ * line, with no control characters. That is safe in a public log because the audit runs in the
+ * install's temporary directory, which holds only Talos and its dependencies and nothing of the
+ * repository it runs for. Neither npm nor git is looked up on PATH: npm is the one beside the
+ * running Node, and HEAD is read from the checkout's files.
  *
  * npm verifies signatures many packages at a time, and on a cold cache each of those checks may
  * fetch sigstore's trusted root and write it into the cache while another reads it, which fails
