@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parsePssa, powershell, pssaSettings } from './powershell.js';
+import { PSSA_TRIES, parsePssa, powershell, pssaSettings } from './powershell.js';
 import { infraContext, ok, recording } from './test/context.js';
 import type { Call } from './test/context.js';
 import { EngineError } from '../../core/check.js';
@@ -85,6 +85,13 @@ async function answer(call: Call, records: string, failures: unknown[] = []): Pr
   return ok('');
 }
 
+/** A null reference shaped as `Exception.ToString()` prints one: type, message, then stack. */
+const NULL_REFERENCE = [
+  'System.NullReferenceException: Object reference not set to an instance of an object.',
+  '   at Microsoft.Windows.PowerShell.ScriptAnalyzer.Commands.InvokeScriptAnalyzerCommand.ProcessPath()',
+  '   at System.Management.Automation.Cmdlet.DoProcessRecord()',
+].join('\n');
+
 describe('powershell', () => {
   it('runs the analyser through pwsh with the module from tools.lock', async () => {
     const { exec, calls } = recording((call) => answer(call, RECORDED));
@@ -109,6 +116,48 @@ describe('powershell', () => {
     const failing = recording(() => ({ code: 1, stdout: '', stderr: 'Cannot find path' }));
     const again = await infraContext({ 'a.ps1': 'x\n' }, failing.exec);
     await expect(powershell(again)).rejects.toThrow('PSScriptAnalyzer exited 1:\nCannot find path');
+  });
+
+  it('analyses again only the file that threw, and keeps the findings of every run', async () => {
+    const files = { 'a.ps1': 'x\n', 'b.ps1': 'y\n' };
+    const lists: string[] = [];
+    const { exec, calls } = recording(async (call) => {
+      lists.push(await readFile(target(call, '-List'), 'utf8'));
+      if (calls.length > 1) return answer(call, RECORDED);
+      return answer(call, '[]', [{ file: 'b.ps1', error: NULL_REFERENCE }]);
+    });
+    const findings = await powershell(await infraContext(files, exec));
+    expect(lists).toEqual(['a.ps1\nb.ps1\n', 'b.ps1\n']);
+    expect(findings).toHaveLength(3);
+  });
+
+  it('is a fault naming the file and its whole exception when every try throws', async () => {
+    const { exec, calls } = recording((call) =>
+      answer(call, '[]', [{ file: 'scripts/a.ps1', error: `${NULL_REFERENCE}\n` }]),
+    );
+    const ctx = await infraContext({ 'scripts/a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
+    const fault = await powershell(ctx).catch((error: unknown) => error);
+    expect(calls).toHaveLength(PSSA_TRIES);
+    expect(fault).toBeInstanceOf(EngineError);
+    expect((fault as Error).message).toBe(
+      `PSScriptAnalyzer threw on a file on all ${PSSA_TRIES} tries: scripts/a.ps1:\n${NULL_REFERENCE}`,
+    );
+  });
+
+  it('names every file that threw on every try', async () => {
+    const both = [
+      {
+        file: 'a.ps1',
+        error:
+          'System.Management.Automation.PipelineStoppedException: The pipeline has been stopped.',
+      },
+      { file: 'b.ps1', error: NULL_REFERENCE },
+    ];
+    const { exec } = recording((call) => answer(call, '[]', both));
+    const ctx = await infraContext({ 'a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
+    await expect(powershell(ctx)).rejects.toThrow(
+      `PSScriptAnalyzer threw on 2 files on all ${PSSA_TRIES} tries: a.ps1:\n${both[0]?.error ?? ''}\n\nb.ps1:\n${NULL_REFERENCE}`,
+    );
   });
 
   it('is an engine error when the runner writes failures Talos cannot read', async () => {

@@ -80,7 +80,7 @@ ConvertTo-Json -InputObject $failures.ToArray() -Depth 3 | Set-Content -LiteralP
  * 1.25.0 throws at random on files it passes on the next run, and each retry starts a fresh pwsh,
  * so no state from the run that threw carries over.
  */
-const PSSA_TRIES = 3;
+export const PSSA_TRIES = 3;
 
 const failure = z.object({ file: z.string(), error: z.string() });
 
