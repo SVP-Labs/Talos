@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parsePssa, powershell, pssaSettings } from './powershell.js';
 import { infraContext, ok, recording } from './test/context.js';
+import type { Call } from './test/context.js';
 import { EngineError } from '../../core/check.js';
 import { ExecError } from '../../exec/exec.js';
+import type { ExecResult } from '../../exec/exec.js';
 
 /** Talos's runner over PSScriptAnalyzer 1.25.0 in pwsh 7.6.8, messages as printed. */
 const RECORDED = JSON.stringify([
@@ -73,13 +75,19 @@ describe('pssaSettings', () => {
   });
 });
 
+/** Where the runner was told to write `flag`'s output. */
+const target = (call: Call, flag: string): string => call.args[call.args.indexOf(flag) + 1] ?? '';
+
+/** Answers a run as the runner would: `records` as findings, `failures` as files that threw. */
+async function answer(call: Call, records: string, failures: unknown[] = []): Promise<ExecResult> {
+  await writeFile(target(call, '-Out'), records);
+  await writeFile(target(call, '-Failed'), JSON.stringify(failures));
+  return ok('');
+}
+
 describe('powershell', () => {
   it('runs the analyser through pwsh with the module from tools.lock', async () => {
-    const { exec, calls } = recording(async (call) => {
-      const out = call.args[call.args.indexOf('-Out') + 1] ?? '';
-      await writeFile(out, RECORDED);
-      return ok('');
-    });
+    const { exec, calls } = recording((call) => answer(call, RECORDED));
     const ctx = await infraContext(
       { 'scripts/install.ps1': 'Write-Host x\n', 'PSScriptAnalyzerSettings.psd1': '@{}\n' },
       exec,
@@ -101,5 +109,13 @@ describe('powershell', () => {
     const failing = recording(() => ({ code: 1, stdout: '', stderr: 'Cannot find path' }));
     const again = await infraContext({ 'a.ps1': 'x\n' }, failing.exec);
     await expect(powershell(again)).rejects.toThrow('PSScriptAnalyzer exited 1:\nCannot find path');
+  });
+
+  it('is an engine error when the runner writes failures Talos cannot read', async () => {
+    const { exec } = recording((call) => answer(call, '[]', [{ file: 'a.ps1' }]));
+    const ctx = await infraContext({ 'a.ps1': 'x\n' }, exec);
+    await expect(powershell(ctx)).rejects.toThrow(
+      'PSScriptAnalyzer wrote failures Talos cannot read',
+    );
   });
 });
