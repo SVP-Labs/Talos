@@ -34,3 +34,6 @@ overrides:
   '@stryker-mutator/core>minimatch': ^11.0.8
   eslint>minimatch: ^11.0.8
   '@eslint/config-array>minimatch': ^11.0.8
+  # vite before 8.3.7 lets a development server exposed on the network run remote code; vitest
+  # takes vite as a peer only, so nothing else moves it off the version the lockfile holds.
+  vite@<8.3.7: 8.3.7
