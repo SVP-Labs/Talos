@@ -36,7 +36,9 @@ const ASSETS: AdoptAssets = {
   dependabot: {
     schedule: { interval: 'weekly', day: 'monday' },
     cooldown: { 'default-days': 1 },
-    groups: { all: { patterns: ['*'], 'update-types': ['minor', 'patch'] } },
+    groups: {
+      all: { 'applies-to': 'version-updates', patterns: ['*'], 'update-types': ['minor', 'patch'] },
+    },
   },
   claudeKit: '# {{name}}\n\nBranches are `{{prefix}}-<N>`.\n',
   runnerPatch: 'diff --git a/x b/x\n',

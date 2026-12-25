@@ -7,8 +7,8 @@ import { CALLER_PATH } from '../govern/state.js';
 /**
  * `.github/dependabot.yml`: an update entry for every ecosystem the repository has, each held by
  * a cooldown of at least a day, so Dependabot proposes only releases at least a day old, and its
- * patch and minor updates gathered into one PR a week. Dependabot never holds a security update,
- * which is the fast lane for urgent fixes.
+ * patch and minor updates gathered into one PR a week. Security updates are the fast lane for
+ * urgent fixes: Dependabot never holds one, and the group leaves them out.
  */
 export const DEPENDABOT_PATH = '.github/dependabot.yml';
 
@@ -17,6 +17,7 @@ export type Ecosystem = { readonly ecosystem: string; readonly directories: read
 const DAYS = z.number().int().min(1);
 
 const groupSchema = z.strictObject({
+  'applies-to': z.literal('version-updates'),
   patterns: z.array(z.string()).min(1),
   'update-types': z.array(z.enum(['minor', 'patch'])).min(1),
 });
