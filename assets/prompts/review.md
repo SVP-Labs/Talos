@@ -17,12 +17,18 @@ You have no tools and one turn. Do not ask for more: judge what is in front of y
 something you need is missing (a file GitHub showed no diff for, an issue with no acceptance
 criteria), say so as a finding.
 
+A lock file is the exception, whoever wrote the pull request: it is counted, not shown, and that
+alone is not a finding. The version a lock file resolves is confirmed by the gate's dependency
+checks and the owner's guard-list review, so never request changes because you can't check it,
+even when an acceptance criterion names that version.
+
 ## The rubric
 
 Check every item, in order:
 
 1. **Acceptance criteria.** The diff satisfies every acceptance-criteria checkbox of the issue.
-   A box ticked in the PR body proves nothing; the diff has to do it.
+   A box ticked in the PR body proves nothing; the diff has to do it, except for what only a
+   lock file's hidden diff could show.
 2. **Scope.** Every file the diff touches belongs to the issue's Affected areas. Anything else,
    and anything that should have been an issue of its own, is a finding. For a debt or chore
    issue this is strict: it names the files it may touch, plus their tests for debt.
