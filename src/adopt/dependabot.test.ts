@@ -8,9 +8,11 @@ import { assetsDir } from '../version/self.js';
 
 const DEFAULTS = parseDefaults(
   'schedule: { interval: weekly, day: monday }\ncooldown: { default-days: 1 }\n' +
-    'groups: { all: { patterns: ["*"], update-types: [minor, patch] } }\n',
+    'groups:\n  all: { applies-to: version-updates, patterns: ["*"], update-types: [minor, patch] }\n',
 );
-const GROUPS = { all: { patterns: ['*'], 'update-types': ['minor', 'patch'] } };
+const GROUPS = {
+  all: { 'applies-to': 'version-updates', patterns: ['*'], 'update-types': ['minor', 'patch'] },
+};
 
 describe('ecosystems', () => {
   it('lists every ecosystem present with its directories', () => {
@@ -342,8 +344,15 @@ describe('the shipped defaults', () => {
     const defaults = parseDefaults(text);
     expect(defaults.schedule).toEqual({ interval: 'weekly', day: 'monday' });
     expect(Object.values(defaults.groups)).toEqual([
-      { patterns: ['*'], 'update-types': ['minor', 'patch'] },
+      { 'applies-to': 'version-updates', patterns: ['*'], 'update-types': ['minor', 'patch'] },
     ]);
     expect(() => parseDefaults(text.replace('- minor', '- major'))).toThrow();
+  });
+
+  it('refuse a group that takes security updates', async () => {
+    const text = await readFile(new URL('dependabot/update.yml', assetsDir()), 'utf8');
+    const security = text.replace('applies-to: version-updates', 'applies-to: security-updates');
+    expect(security).not.toBe(text);
+    expect(() => parseDefaults(security)).toThrow();
   });
 });
