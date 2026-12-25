@@ -75,7 +75,11 @@ describe('kitFiles', () => {
   const assets: KitAssets = {
     issueForms: { 'bug.yml': 'name: Bug\n' },
     prTemplate: 'Closes #\n',
-    dependabot: { schedule: { interval: 'weekly' }, cooldown: { 'default-days': 1 } },
+    dependabot: {
+      schedule: { interval: 'weekly', day: 'monday' },
+      cooldown: { 'default-days': 1 },
+      groups: { all: { patterns: ['*'], 'update-types': ['minor', 'patch'] } },
+    },
     claudeKit: '# {{name}}\n',
   };
 
@@ -101,7 +105,9 @@ describe('kitFiles', () => {
     );
     expect(draft.read('.github/dependabot.yml')).toContain(
       'package-ecosystem: github-actions\n    directories:\n      - /\n    schedule:\n' +
-        '      interval: weekly\n    cooldown:\n      default-days: 1\n    exclude-paths:\n' +
+        '      interval: weekly\n      day: monday\n    cooldown:\n      default-days: 1\n' +
+        '    groups:\n      all:\n        patterns:\n          - "*"\n        update-types:\n' +
+        '          - minor\n          - patch\n    exclude-paths:\n' +
         '      - test-projects/**\n      - .github/workflows/talos.yml\n',
     );
   });

@@ -6,7 +6,11 @@ import { dependabotYml, ecosystems, fixturePaths, parseDefaults } from './depend
 import { dependabotGaps } from '../checks/supply/dependabot.js';
 import { assetsDir } from '../version/self.js';
 
-const DEFAULTS = parseDefaults('schedule: { interval: weekly }\ncooldown: { default-days: 1 }\n');
+const DEFAULTS = parseDefaults(
+  'schedule: { interval: weekly, day: monday }\ncooldown: { default-days: 1 }\n' +
+    'groups: { all: { patterns: ["*"], update-types: [minor, patch] } }\n',
+);
+const GROUPS = { all: { patterns: ['*'], 'update-types': ['minor', 'patch'] } };
 
 describe('ecosystems', () => {
   it('lists every ecosystem present with its directories', () => {
@@ -53,7 +57,7 @@ describe('dependabotYml', () => {
     { ecosystem: 'github-actions', directories: ['/'] },
   ];
 
-  it('writes a file with a one-day cooldown for every ecosystem, without anchors', () => {
+  it('writes every ecosystem a Monday, a one-day cooldown and a group, without anchors', () => {
     expect(fresh()).not.toContain('&');
     expect(parse(dependabotYml(undefined, present, DEFAULTS) ?? '')).toEqual({
       version: 2,
@@ -61,14 +65,16 @@ describe('dependabotYml', () => {
         {
           'package-ecosystem': 'npm',
           directories: ['/'],
-          schedule: { interval: 'weekly' },
+          schedule: { interval: 'weekly', day: 'monday' },
           cooldown: { 'default-days': 1 },
+          groups: GROUPS,
         },
         {
           'package-ecosystem': 'github-actions',
           directories: ['/'],
-          schedule: { interval: 'weekly' },
+          schedule: { interval: 'weekly', day: 'monday' },
           cooldown: { 'default-days': 1 },
+          groups: GROUPS,
           'exclude-paths': ['.github/workflows/talos.yml'],
         },
       ],
@@ -282,5 +288,15 @@ describe('the shipped defaults', () => {
   it('hold every update a day', async () => {
     const text = await readFile(new URL('dependabot/update.yml', assetsDir()), 'utf8');
     expect(parseDefaults(text).cooldown['default-days']).toBe(1);
+  });
+
+  it('gather patch and minor updates of every dependency on Monday, never a major', async () => {
+    const text = await readFile(new URL('dependabot/update.yml', assetsDir()), 'utf8');
+    const defaults = parseDefaults(text);
+    expect(defaults.schedule).toEqual({ interval: 'weekly', day: 'monday' });
+    expect(Object.values(defaults.groups)).toEqual([
+      { patterns: ['*'], 'update-types': ['minor', 'patch'] },
+    ]);
+    expect(() => parseDefaults(text.replace('- minor', '- major'))).toThrow();
   });
 });

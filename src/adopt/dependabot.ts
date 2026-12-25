@@ -6,8 +6,9 @@ import { CALLER_PATH } from '../govern/state.js';
 
 /**
  * `.github/dependabot.yml`: an update entry for every ecosystem the repository has, each held by
- * a cooldown of at least a day, so Dependabot proposes only releases at least a day old. Dependabot
- * never holds a security update, which is the fast lane for urgent fixes.
+ * a cooldown of at least a day, so Dependabot proposes only releases at least a day old, and its
+ * patch and minor updates gathered into one PR a week. Dependabot never holds a security update,
+ * which is the fast lane for urgent fixes.
  */
 export const DEPENDABOT_PATH = '.github/dependabot.yml';
 
@@ -15,9 +16,15 @@ export type Ecosystem = { readonly ecosystem: string; readonly directories: read
 
 const DAYS = z.number().int().min(1);
 
+const groupSchema = z.strictObject({
+  patterns: z.array(z.string()).min(1),
+  'update-types': z.array(z.enum(['minor', 'patch'])).min(1),
+});
+
 const defaultsSchema = z.object({
-  schedule: z.looseObject({ interval: z.string() }),
+  schedule: z.looseObject({ interval: z.string(), day: z.string() }),
   cooldown: z.looseObject({ 'default-days': DAYS }),
+  groups: z.record(z.string(), groupSchema),
 });
 
 /** The settings each entry gets (`assets/dependabot/update.yml`). */
@@ -136,6 +143,7 @@ function entry(
     directories: [...ecosystem.directories],
     schedule: { ...defaults.schedule },
     cooldown: { ...defaults.cooldown },
+    groups: { ...defaults.groups },
     ...(excluded.length === 0 ? {} : { 'exclude-paths': excluded }),
   };
 }
