@@ -184,6 +184,31 @@ function holdEntry(item: YAMLMap, defaults: UpdateDefaults): boolean {
   return cooldown.delete('exclude') || changed;
 }
 
+/** Whether a key is missing, or there with nothing in it. */
+function isUnset(map: YAMLMap, key: string): boolean {
+  const node = map.get(key, true);
+  if (isMap(node)) return node.items.length === 0;
+  return node === undefined || (isScalar(node) && node.value === null);
+}
+
+/**
+ * Gives an entry the group when it has none, and a weekly schedule its day when it names none.
+ * An entry in a `multi-ecosystem-group` is grouped already. `true` when it changed either.
+ */
+function gather(item: YAMLMap, defaults: UpdateDefaults): boolean {
+  let changed = false;
+  const schedule = item.get('schedule', true);
+  if (isMap(schedule) && schedule.get('interval') === 'weekly' && isUnset(schedule, 'day')) {
+    schedule.set('day', defaults.schedule.day);
+    changed = true;
+  }
+  if (isUnset(item, 'groups') && isUnset(item, 'multi-ecosystem-group')) {
+    item.set('groups', { ...defaults.groups });
+    changed = true;
+  }
+  return changed;
+}
+
 /**
  * Leaves the paths out of an entry's scan, after the exclusions it has; `true` when it lacked one
  * of them.
@@ -204,8 +229,8 @@ function exclude(item: YAMLMap, excluded: readonly string[]): boolean {
 
 /**
  * The file's new text, or `undefined` when it is right already. An existing file keeps its
- * entries and their settings; each is held a day and leaves the fixtures and what govern pins out,
- * and missing ecosystems are added.
+ * entries and their settings; each is held a day, gets a group and a weekly day where it has none,
+ * and leaves the fixtures and what govern pins out, and missing ecosystems are added.
  */
 export function dependabotYml(
   existing: string | undefined,
@@ -224,6 +249,7 @@ export function dependabotYml(
     const ecosystem = String(item.get('package-ecosystem'));
     configured.add(ecosystem);
     changed = holdEntry(item, defaults) || changed;
+    changed = gather(item, defaults) || changed;
     changed = exclude(item, exclusions(ecosystem, excluded)) || changed;
   }
   for (const ecosystem of present.filter((e) => !configured.has(e.ecosystem))) {
