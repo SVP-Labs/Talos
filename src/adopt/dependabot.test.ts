@@ -165,6 +165,7 @@ describe('dependabotYml', () => {
           'package-ecosystem': 'npm',
           directory: '/',
           cooldown: { 'default-days': 1 },
+          groups: GROUPS,
           'exclude-paths': ['test-projects/**'],
         },
       ],
@@ -206,6 +207,52 @@ describe('dependabotYml', () => {
     expect(parse(dependabotYml('version: 2\n', present, DEFAULTS) ?? '')).toMatchObject({
       version: 2,
     });
+  });
+});
+
+describe('grouping an existing file', () => {
+  const present = [{ ecosystem: 'npm', directories: ['/'] }];
+  const rerun = (entry: string): Record<string, unknown> | undefined => {
+    const existing =
+      'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n' +
+      `    cooldown: { default-days: 1 }\n${entry}`;
+    const out = dependabotYml(existing, present, DEFAULTS);
+    if (out === undefined) return undefined;
+    expect(dependabotYml(out, present, DEFAULTS)).toBeUndefined();
+    return (parse(out) as { updates: Record<string, unknown>[] }).updates[0];
+  };
+
+  it('gives an entry without groups the group, and a weekly one without a day Monday', () => {
+    expect(rerun('    schedule: { interval: weekly }\n')).toMatchObject({
+      schedule: { interval: 'weekly', day: 'monday' },
+      groups: GROUPS,
+    });
+    expect(
+      rerun('    schedule:\n      interval: weekly\n      day:\n    groups: {}\n'),
+    ).toMatchObject({
+      schedule: { interval: 'weekly', day: 'monday' },
+      groups: GROUPS,
+    });
+  });
+
+  it('keeps the groups, days and intervals the file sets', () => {
+    const groups = '    groups: { ours: { patterns: ["*"] } }\n';
+    expect(rerun(`    schedule: { interval: weekly, day: friday }\n${groups}`)).toBeUndefined();
+    expect(rerun(`    schedule: { interval: monthly }\n${groups}`)).toBeUndefined();
+    expect(rerun(`    schedule: { interval: weekly }\n${groups}`)).toMatchObject({
+      schedule: { interval: 'weekly', day: 'monday' },
+      groups: { ours: { patterns: ['*'] } },
+    });
+    expect(rerun('    schedule: { interval: daily }\n')).toMatchObject({
+      schedule: { interval: 'daily' },
+      groups: GROUPS,
+    });
+  });
+
+  it('adds no group to an entry a multi-ecosystem group gathers', () => {
+    expect(
+      rerun('    schedule: { interval: daily }\n    multi-ecosystem-group: all\n'),
+    ).toBeUndefined();
   });
 });
 
