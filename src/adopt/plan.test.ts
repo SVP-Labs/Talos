@@ -33,7 +33,11 @@ const FAKE: Pack = {
 const ASSETS: AdoptAssets = {
   issueForms: { 'chore.yml': 'name: Chore\n', 'config.yml': 'blank_issues_enabled: false\n' },
   prTemplate: 'Closes #\n',
-  dependabot: { schedule: { interval: 'weekly' }, cooldown: { 'default-days': 1 } },
+  dependabot: {
+    schedule: { interval: 'weekly', day: 'monday' },
+    cooldown: { 'default-days': 1 },
+    groups: { all: { patterns: ['*'], 'update-types': ['minor', 'patch'] } },
+  },
   claudeKit: '# {{name}}\n\nBranches are `{{prefix}}-<N>`.\n',
   runnerPatch: 'diff --git a/x b/x\n',
   prePush: "#!/bin/sh\n# Talos's pre-push hook, written by talos adopt, which rewrites it.\n",
