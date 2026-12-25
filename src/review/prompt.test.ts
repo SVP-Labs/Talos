@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   buildPrompt,
@@ -136,6 +137,26 @@ describe('buildPrompt', () => {
     );
     expect(user).not.toContain('+y');
   });
+
+  it.each(['thea-svp[bot]', 'dependabot[bot]'])(
+    'tells the reviewer that a hidden lock file alone is no finding, on a PR by %s',
+    async (author) => {
+      const { system, user } = buildPrompt({
+        ...INPUT,
+        pull: { ...INPUT.pull, author },
+        files: [file('pnpm-lock.yaml', '@@ -1 +1 @@\n-x\n+y', 6)],
+        contents: [],
+        rubric: await readFile(new URL('../../assets/prompts/review.md', import.meta.url), 'utf8'),
+      });
+      const rules = system.slice(0, system.indexOf('## ENGINEERING.md')).replaceAll(/\s+/g, ' ');
+      expect(user).toContain('(a lock file: 6 lines changed, not shown)');
+      expect(rules).toContain('it is counted, not shown, and that alone is not a finding.');
+      expect(rules).toContain(
+        "The version a lock file resolves is confirmed by the gate's dependency checks and the owner's guard-list review",
+      );
+      expect(rules.includes('## A dependency bump')).toBe(author === 'dependabot[bot]');
+    },
+  );
 
   it('shows the changed files in fences their backticks cannot close', () => {
     const { user } = buildPrompt(INPUT);
