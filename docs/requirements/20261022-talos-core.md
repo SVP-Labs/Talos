@@ -391,6 +391,10 @@ workflows, so Thea's push
 starts the gate and the reviewer's review reaches Thea as an event; the two-round limit still
 stops loops. This reverses ENGINEERING §2.4's "no GitHub App, no PAT".
 
+_Amended 2026-12-25:_ the reviewer sees how many lines of a lock file changed, never its diff,
+and for every PR, not only Dependabot's, that alone is not a finding: the version a lock file
+resolves is confirmed by the gate's dependency checks and the owner's guard-list review (C16).
+
 **Rejected:**
 
 - `GITHUB_TOKEN` (events it causes start no workflows, so an agent's push never starts the

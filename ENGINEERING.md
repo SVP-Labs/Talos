@@ -336,6 +336,9 @@ the extension files and architecture rules in the tools' own syntax, never here.
   its findings on that head, posted since it last looked, makes it review that head again as the
   next round. It reads the replies and may accept a reasoned one instead of a change. Nothing
   else, and no reply it has already looked at, reviews a head twice.
+- **Lock files:** the reviewer sees how many lines of a lock file changed, never its diff,
+  whoever wrote the PR, and that alone is not a finding: the version a lock file resolves is
+  confirmed by the gate's dependency checks and the owner's guard-list review.
 - **Landing:** auto-merge is armed when the PR is marked ready; nothing merges until the gate
   and `talos/review` pass. The merge queue rebases onto the latest `main`, runs the gate on
   every commit of its group, and merges in order (C14). No one merges by hand.
