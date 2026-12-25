@@ -1,19 +1,38 @@
 # Version updates wait a day after a release, as the supply-chain rule installs only releases at
-# least a day old; Dependabot never holds a security update. The test projects lock vulnerable
-# versions on purpose and are left alone.
+# least a day old. Each ecosystem's patch and minor updates arrive as one PR on Monday, and a major
+# as its own. Dependabot never holds a security update, and the groups leave them out. The test
+# projects lock vulnerable versions on purpose and are left alone.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+      day: monday
     cooldown:
       default-days: 1
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
     exclude-paths:
       - test-projects/**
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
     cooldown:
       default-days: 1
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
