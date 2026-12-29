@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { github, type GitHub } from '../../github/api.js';
 
 /**
- * A stateful GitHub for the review's tests: the pull request, issue, contents, check-run and
- * GraphQL endpoints `talos/review` uses, answering with the shapes GitHub's REST documentation
+ * A stateful GitHub for the review's tests: the pull request, issue, contents, compare, check-run
+ * and GraphQL endpoints `talos/review` uses, answering with the shapes GitHub's REST documentation
  * gives (extra fields included, as GitHub sends them). The bearer token names the login acting.
  */
 
@@ -110,6 +110,8 @@ export class FakePrGitHub {
   readonly issues = new Map<number, FakeIssue>();
   /** `ref:path` → text. */
   readonly contents = new Map<string, string>();
+  /** The merge base the compare endpoint reports for any two refs. */
+  mergeBase = BASE;
   /** The PR number → closing issues as `owner/name#N`. */
   readonly closing = new Map<number, string[]>();
   properties: Record<string, string | null> = { talos: 'canary', 'talos-agents': 'true' };
@@ -200,8 +202,13 @@ export class FakePrGitHub {
     const checks = this.checkRunRoute(call, url);
     if (checks !== undefined) return checks;
     if (call.method === 'POST' && path === 'graphql') return this.graphql(call);
-    if (call.method === 'GET' && path === 'repos/o/r/properties/values') {
-      return this.reply(200, this.propertyValues());
+    return call.method === 'GET' ? this.readRoute(path) : this.reply(404, { message: 'Not Found' });
+  }
+
+  private readRoute(path: string): Response {
+    if (path === 'repos/o/r/properties/values') return this.reply(200, this.propertyValues());
+    if (path.startsWith('repos/o/r/compare/')) {
+      return this.reply(200, { status: 'ahead', merge_base_commit: { sha: this.mergeBase } });
     }
     return this.reply(404, { message: 'Not Found' });
   }
