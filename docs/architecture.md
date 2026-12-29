@@ -258,11 +258,14 @@ each lock file's diff, what that lock file moved (`src/review/lockfiles.ts`). It
 changed lock file at the merge base and at the head with the gate's lockfile parsers and lists,
 by lock file, the packages added, removed and changed in place with their old and new versions,
 each added or changed one with the packages requiring it at the head. A lock file in a format
-Talos doesn't parse, one that fails to parse, one GitHub won't serve, and every one past the
-twentieth is named as not read, never shown as unchanged. The result is a neutral
-`talos/lockfiles` check run on the PR's head, published once per head whenever the PR changes a
-lock file and never in the merge queue, and the reviewer's prompt carries the same lines, all
-lock files together capped at the diff's 120,000 characters.
+Talos doesn't parse, one that fails to parse, one GitHub won't serve, every one past the
+twentieth, and all of them when GitHub doesn't report the merge base are named as not read, never
+shown as unchanged; so are the files beyond the 3,000 GitHub lists, since a lock file among them
+can't be found. The result is a neutral `talos/lockfiles` check run on the PR's head, published
+once per head whenever the PR changes a lock file and never in the merge queue, its lines cut at
+60,000 characters. The reviewer's prompt carries the same lines, all lock files together capped at
+the diff's 120,000 characters. The run only informs: when reading the lock files or publishing it
+fails, the job reports a failed `lockfiles` entry and still decides `talos/review`.
 
 Both print one `talos.job/1` line and exit 1 when any job failed.
 
