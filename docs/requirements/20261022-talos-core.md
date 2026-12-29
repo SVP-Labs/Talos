@@ -395,6 +395,14 @@ _Amended 2026-12-25:_ the reviewer sees how many lines of a lock file changed, n
 and for every PR, not only Dependabot's, that alone is not a finding: the version a lock file
 resolves is confirmed by the gate's dependency checks and the owner's guard-list review (C16).
 
+_Amended 2026-12-29, superseding the 2026-12-25 amendment on what the reviewer sees:_ in place
+of a lock file's diff, the reviewer sees a package-level summary of it, the same one the neutral
+`talos/lockfiles` check run carries: the packages added, removed and changed in place, each
+added or changed one with the packages requiring it at head, read through the API at the merge
+base and the head. A lock file Talos can't read is named as not read, never shown as unchanged.
+For every PR, that alone is still not a finding, and the version a lock file resolves is still
+confirmed by the gate's dependency checks and the owner's guard-list review (C16).
+
 **Rejected:**
 
 - `GITHUB_TOKEN` (events it causes start no workflows, so an agent's push never starts the

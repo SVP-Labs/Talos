@@ -252,6 +252,18 @@ applies to parameters, returns, properties and constants each (`typecov/<kind>`)
   branches and reads the gate's artifacts, and no model. Flaky tests come only from the gate's
   own runs in the merge queue, whose code review has passed.
 
+On a pull request, the review job reads what the reviewer is shown through the API alone: the
+issue it closes, its title and body, its diff, the changed files at the head, and, in place of
+each lock file's diff, what that lock file moved (`src/review/lockfiles.ts`). It reads each
+changed lock file at the merge base and at the head with the gate's lockfile parsers and lists,
+by lock file, the packages added, removed and changed in place with their old and new versions,
+each added or changed one with the packages requiring it at the head. A lock file in a format
+Talos doesn't parse, one that fails to parse, one GitHub won't serve, and every one past the
+twentieth is named as not read, never shown as unchanged. The result is a neutral
+`talos/lockfiles` check run on the PR's head, published once per head whenever the PR changes a
+lock file and never in the merge queue, and the reviewer's prompt carries the same lines, all
+lock files together capped at the diff's 120,000 characters.
+
 Both print one `talos.job/1` line and exit 1 when any job failed.
 
 ## Adoption
