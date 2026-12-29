@@ -2,6 +2,7 @@ import type { ReviewerState } from './conditions.js';
 import { listReviewComments, type LookRun, type ReviewComment, submitReview } from './github.js';
 import { defused, type Finding, parseHeader, reviewBody, type Verdict } from './header.js';
 import { fileChange } from './integrity.js';
+import { type LockfileDiff, lockfileLines } from './lockfiles.js';
 import type { ModelResult, ReviewModel } from './model.js';
 import {
   type Answered,
@@ -50,6 +51,8 @@ export type ReviewerFacts = {
   readonly reviews: readonly ListedReview[];
   /** The one issue the PR closes in this repository, when it closes exactly one. */
   readonly issue: Issue | undefined;
+  /** What the PR moved in each lock file it changes. */
+  readonly lockfiles: readonly LockfileDiff[];
 };
 
 export type ReviewerDeps = {
@@ -325,6 +328,10 @@ async function askModel(
         ? undefined
         : { number: issue.number, title: issue.title, body: issue.body },
     contents,
+    lockfiles: facts.lockfiles.map((diff) => ({
+      path: diff.path,
+      text: lockfileLines(diff).join('\n'),
+    })),
     answered: answered(replies),
     rubric,
     engineering,

@@ -313,7 +313,12 @@ async function decideAndPublish(
   await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
   const run: ReviewerRun | undefined =
     target.group === undefined
-      ? await runReviewer(gh, facts, deps, secondLook(gh, ctx, facts.pull.headSha))
+      ? await runReviewer(
+          gh,
+          { ...facts, lockfiles: diffs },
+          deps,
+          secondLook(gh, ctx, facts.pull.headSha),
+        )
       : undefined;
   const decision = decide(decisionInput(facts, run));
   const state: DecisionState =

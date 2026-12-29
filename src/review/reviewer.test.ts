@@ -204,6 +204,7 @@ function facts(overrides: Partial<ReviewerFacts> = {}): ReviewerFacts {
     files: [],
     reviews: [],
     issue: undefined,
+    lockfiles: [],
     ...overrides,
   };
 }
@@ -360,6 +361,41 @@ describe('runReviewer', () => {
     const bump = facts({ pull: pull({ author: 'dependabot[bot]', association: 'NONE' }) });
     await runReviewer(debtScenario().client(), bump, deps(model), NO_LOOK);
     expect(model.prompts[0]?.system).toContain('judge it as a dependency bump');
+  });
+
+  it('shows each lock file as the packages it moved, in place of its diff', async () => {
+    const model = fakeModel(APPROVE);
+    const lockfile = { ...changed('yarn.lock', '@@ -1 +1 @@\n-a\n+b'), changes: 40 };
+    const bump = facts({
+      files: [lockfile, changed('go.sum', undefined)],
+      lockfiles: [
+        {
+          path: 'yarn.lock',
+          packages: {
+            added: [{ name: 'b', from: [], to: ['1.0.0'], requiredBy: ['a 2.0.0'] }],
+            removed: [],
+            changed: [{ name: 'a', from: ['1.0.0'], to: ['2.0.0'], requiredBy: [] }],
+          },
+        },
+        { path: 'go.sum', notRead: 'Talos does not parse its format' },
+      ],
+    });
+    await runReviewer(debtScenario().client(), bump, deps(model), NO_LOOK);
+    const user = model.prompts[0]?.user ?? '';
+    expect(user).toContain(
+      [
+        'diff --git a/yarn.lock b/yarn.lock',
+        '(modified)',
+        '(a lock file: 40 lines changed; its packages, as Talos read them at base and head:)',
+        'added b 1.0.0 (required by a 2.0.0)',
+        'changed a 1.0.0 → 2.0.0 (required by no other locked package)',
+        'diff --git a/go.sum b/go.sum',
+        '(modified)',
+        '(a lock file: 2 lines changed; its packages, as Talos read them at base and head:)',
+        'not read: Talos does not parse its format',
+      ].join('\n'),
+    );
+    expect(user).not.toContain('+b');
   });
 });
 
