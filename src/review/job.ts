@@ -15,6 +15,7 @@ import {
   repoProperties,
 } from './github.js';
 import { extensionFiles } from './guard.js';
+import { lockfileDiffs, publishLockfiles } from './lockfiles.js';
 import { claudeCodeModel } from './model.js';
 import {
   CHECK_NAME,
@@ -307,6 +308,9 @@ async function decideAndPublish(
   if (facts.pull.state !== 'open') {
     return [{ job: 'review', result: 'skipped', detail: 'the PR is closed' }];
   }
+  const diffs =
+    target.group === undefined ? await lockfileDiffs(gh, ctx.repo, facts.pull, facts.files) : [];
+  await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
   const run: ReviewerRun | undefined =
     target.group === undefined
       ? await runReviewer(gh, facts, deps, secondLook(gh, ctx, facts.pull.headSha))
