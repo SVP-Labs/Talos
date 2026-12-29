@@ -1,17 +1,21 @@
 import { z } from 'zod';
 import {
+  dependencyTable,
   fromGit,
   fromUrl,
   LOCAL,
   type Locked,
   npmSource,
   PUBLIC_REGISTRY,
+  requiring,
+  tableNames,
   type Source,
 } from './locked.js';
 
 type V1Entry = {
   readonly version?: string | undefined;
   readonly resolved?: string | undefined;
+  readonly requires?: Readonly<Record<string, unknown>> | undefined;
   readonly dependencies?: Readonly<Record<string, V1Entry>> | undefined;
 };
 
@@ -19,6 +23,7 @@ const v1Entry: z.ZodType<V1Entry> = z.lazy(() =>
   z.looseObject({
     version: z.string().optional(),
     resolved: z.string().optional(),
+    requires: dependencyTable,
     dependencies: z.record(z.string(), v1Entry).optional(),
   }),
 );
@@ -29,6 +34,8 @@ const entry = z.looseObject({
   resolved: z.string().optional(),
   link: z.boolean().optional(),
   license: z.unknown().optional(),
+  dependencies: dependencyTable,
+  optionalDependencies: dependencyTable,
 });
 
 const lockfile = z.looseObject({
@@ -60,6 +67,7 @@ function fromPackages(packages: Readonly<Record<string, z.infer<typeof entry>>>)
         version,
         source: local ? LOCAL : sourceOf(name, version, found.resolved),
         ...licence,
+        ...requiring(tableNames(found.dependencies, found.optionalDependencies)),
       },
     ];
   });
@@ -73,6 +81,7 @@ function fromV1(dependencies: Readonly<Record<string, V1Entry>>): Locked[] {
       name,
       version,
       source: sourceOf(name, version, found.resolved),
+      ...requiring(tableNames(found.requires)),
     };
     return [own, ...fromV1(found.dependencies ?? {})];
   });

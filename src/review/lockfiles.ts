@@ -14,11 +14,18 @@ import { readFileAt } from '../github/contents.js';
 /** Beyond this many changed lock files, the rest are named as not read. */
 const MAX_LOCKFILES = 20;
 
-/** A package whose locked versions the PR moved: the versions it dropped and the ones it added. */
+/** The packages requiring one that are named; the rest are counted. */
+const MAX_DEPENDENTS = 10;
+
+/**
+ * A package whose locked versions the PR moved: the versions it dropped and the ones it added,
+ * and for one added or changed, the packages at head requiring it, as `name version`.
+ */
 type Moved = {
   readonly name: string;
   readonly from: readonly string[];
   readonly to: readonly string[];
+  readonly requiredBy: readonly string[];
 };
 
 export type Packages = {
@@ -43,24 +50,58 @@ function versionsByName(locked: readonly Locked[]): Map<string, Set<string>> {
 
 const byName = (a: string, b: string): number => a.localeCompare(b);
 
+/** Python's tools write a dependency's name as its requirement spells it, not normalised. */
+function nameKey(ecosystem: Locked['ecosystem'], name: string): string {
+  return ecosystem === 'pypi' ? name.toLowerCase().replaceAll(/[-_.]+/g, '-') : name;
+}
+
+/**
+ * The packages requiring each name. A lock file records a dependency by name and range, so every
+ * version of the name counts as required.
+ */
+function dependentsByName(head: readonly Locked[]): Map<string, Set<string>> {
+  const dependents = new Map<string, Set<string>>();
+  for (const entry of head) {
+    for (const name of entry.requires ?? []) {
+      const key = nameKey(entry.ecosystem, name);
+      dependents.set(key, (dependents.get(key) ?? new Set()).add(`${entry.name} ${entry.version}`));
+    }
+  }
+  return dependents;
+}
+
+function moveOf(
+  name: string,
+  had: ReadonlySet<string>,
+  has: ReadonlySet<string>,
+  dependents: ReadonlySet<string> | undefined,
+): Moved {
+  const from = [...had].filter((version) => !has.has(version));
+  const to = [...has].filter((version) => !had.has(version));
+  const requiredBy = to.length === 0 ? [] : [...(dependents ?? [])].toSorted(byName);
+  return { name, from, to, requiredBy };
+}
+
 /** The packages added, removed and changed between a lock file's base and head. */
 export function diffPackages(base: readonly Locked[], head: readonly Locked[]): Packages {
   const before = versionsByName(base);
   const after = versionsByName(head);
-  const added: Moved[] = [];
-  const removed: Moved[] = [];
-  const changed: Moved[] = [];
-  for (const name of [...new Set([...before.keys(), ...after.keys()])].sort(byName)) {
-    const had = before.get(name) ?? new Set<string>();
-    const has = after.get(name) ?? new Set<string>();
-    const from = [...had].filter((version) => !has.has(version));
-    const to = [...has].filter((version) => !had.has(version));
-    const moved = { name, from, to };
-    if (from.length > 0 && to.length > 0) changed.push(moved);
-    else if (to.length > 0) added.push(moved);
-    else if (from.length > 0) removed.push(moved);
-  }
-  return { added, removed, changed };
+  const dependents = dependentsByName(head);
+  const ecosystem = head[0]?.ecosystem ?? base[0]?.ecosystem ?? 'npm';
+  const names = [...new Set([...before.keys(), ...after.keys()])].toSorted(byName);
+  const moves = names.map((name) =>
+    moveOf(
+      name,
+      before.get(name) ?? new Set(),
+      after.get(name) ?? new Set(),
+      dependents.get(nameKey(ecosystem, name)),
+    ),
+  );
+  return {
+    added: moves.filter((move) => move.from.length === 0 && move.to.length > 0),
+    removed: moves.filter((move) => move.from.length > 0 && move.to.length === 0),
+    changed: moves.filter((move) => move.from.length > 0 && move.to.length > 0),
+  };
 }
 
 /** Why a lock file was not read, in words safe to publish: never its content. */
@@ -155,11 +196,20 @@ export async function lockfileDiffs(
 
 const versions = (list: readonly string[]): string => list.join(', ');
 
+function requiredBy(moved: Moved): string {
+  const { requiredBy: all } = moved;
+  if (all.length === 0) return 'required by no other locked package';
+  const more = all.length > MAX_DEPENDENTS ? [`${all.length - MAX_DEPENDENTS} more`] : [];
+  return `required by ${[...all.slice(0, MAX_DEPENDENTS), ...more].join(', ')}`;
+}
+
 function movedLines(packages: Packages): string[] {
   return [
-    ...packages.added.map((p) => `added ${p.name} ${versions(p.to)}`),
+    ...packages.added.map((p) => `added ${p.name} ${versions(p.to)} (${requiredBy(p)})`),
     ...packages.removed.map((p) => `removed ${p.name} ${versions(p.from)}`),
-    ...packages.changed.map((p) => `changed ${p.name} ${versions(p.from)} → ${versions(p.to)}`),
+    ...packages.changed.map(
+      (p) => `changed ${p.name} ${versions(p.from)} → ${versions(p.to)} (${requiredBy(p)})`,
+    ),
   ];
 }
 

@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { fromGit, fromUrl, LOCAL, type Locked, PUBLIC_REGISTRY, type Source } from './locked.js';
+import {
+  dependencyTable,
+  fromGit,
+  fromUrl,
+  LOCAL,
+  type Locked,
+  PUBLIC_REGISTRY,
+  requiring,
+  tableNames,
+  type Source,
+} from './locked.js';
 
 const location = z.looseObject({ type: z.string().default(''), url: z.string().default('') });
 
@@ -10,6 +20,7 @@ const entry = z.looseObject({
   dist: location.optional(),
   'notification-url': z.string().optional(),
   license: z.array(z.string()).optional(),
+  require: dependencyTable,
 });
 
 const lockfile = z.looseObject({
@@ -40,5 +51,6 @@ export function parseComposerLock(text: string): Locked[] {
     version: found.version,
     source: sourceOf(found),
     ...(found.license === undefined ? {} : { licences: found.license }),
+    ...requiring(tableNames(found.require)),
   }));
 }

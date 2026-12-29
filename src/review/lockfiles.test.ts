@@ -6,11 +6,12 @@ import type { Locked } from '../checks/supply/lockfiles/index.js';
 
 const MERGE_BASE = 'c'.repeat(40);
 
-const locked = (name: string, version: string): Locked => ({
+const locked = (name: string, version: string, ...requires: string[]): Locked => ({
   ecosystem: 'npm',
   name,
   version,
   source: { kind: 'registry', public: true },
+  ...(requires.length === 0 ? {} : { requires }),
 });
 
 function changed(path: string, status = 'modified', previousPath?: string): PullFile {
@@ -37,9 +38,9 @@ describe('diffPackages', () => {
     const base = [locked('kept', '1.0.0'), locked('bumped', '1.0.0'), locked('gone', '2.0.0')];
     const head = [locked('kept', '1.0.0'), locked('bumped', '1.1.0'), locked('fresh', '0.1.0')];
     expect(diffPackages(base, head)).toEqual({
-      added: [{ name: 'fresh', from: [], to: ['0.1.0'] }],
-      removed: [{ name: 'gone', from: ['2.0.0'], to: [] }],
-      changed: [{ name: 'bumped', from: ['1.0.0'], to: ['1.1.0'] }],
+      added: [{ name: 'fresh', from: [], to: ['0.1.0'], requiredBy: [] }],
+      removed: [{ name: 'gone', from: ['2.0.0'], to: [], requiredBy: [] }],
+      changed: [{ name: 'bumped', from: ['1.0.0'], to: ['1.1.0'], requiredBy: [] }],
     });
   });
 
@@ -47,10 +48,56 @@ describe('diffPackages', () => {
     const base = [locked('a', '1.0.0'), locked('a', '1.0.0')];
     const head = [locked('a', '1.0.0'), locked('a', '2.0.0'), locked('a', '2.0.0')];
     expect(diffPackages(base, head)).toEqual({
-      added: [{ name: 'a', from: [], to: ['2.0.0'] }],
+      added: [{ name: 'a', from: [], to: ['2.0.0'], requiredBy: [] }],
       removed: [],
       changed: [],
     });
+  });
+});
+
+describe('the packages requiring one', () => {
+  it('lists, for each package added or changed, the packages requiring it at head', () => {
+    const base = [locked('app', '1.0.0', 'lib'), locked('lib', '1.0.0'), locked('gone', '1.0.0')];
+    const head = [
+      locked('app', '1.0.0', 'lib'),
+      locked('lib', '2.0.0', 'fresh', 'helper'),
+      locked('tool', '3.0.0', 'fresh'),
+      locked('fresh', '0.1.0'),
+    ];
+    const { added, removed, changed } = diffPackages(base, head);
+    expect(added).toEqual([
+      { name: 'fresh', from: [], to: ['0.1.0'], requiredBy: ['lib 2.0.0', 'tool 3.0.0'] },
+      { name: 'tool', from: [], to: ['3.0.0'], requiredBy: [] },
+    ]);
+    expect(changed).toEqual([
+      { name: 'lib', from: ['1.0.0'], to: ['2.0.0'], requiredBy: ['app 1.0.0'] },
+    ]);
+    expect(removed).toEqual([{ name: 'gone', from: ['1.0.0'], to: [], requiredBy: [] }]);
+    const packages = { added, removed, changed };
+    expect(lockfileLines({ path: 'pnpm-lock.yaml', packages })).toEqual([
+      'added fresh 0.1.0 (required by lib 2.0.0, tool 3.0.0)',
+      'added tool 3.0.0 (required by no other locked package)',
+      'removed gone 1.0.0',
+      'changed lib 1.0.0 → 2.0.0 (required by app 1.0.0)',
+    ]);
+  });
+
+  it("matches a Python dependency's name however its requirement spells it", () => {
+    const python = (name: string, version: string, ...requires: string[]): Locked => ({
+      ...locked(name, version, ...requires),
+      ecosystem: 'pypi',
+    });
+    const head = [python('Typing_Extensions', '4.0'), python('app', '1', 'typing.extensions')];
+    const typing = diffPackages([], head).added.find((p) => p.name === 'Typing_Extensions');
+    expect(typing?.requiredBy).toEqual(['app 1']);
+  });
+
+  it('names ten of the packages requiring one, and counts the rest', () => {
+    const users = Array.from({ length: 12 }, (_, i) => `user${String(i).padStart(2, '0')}`);
+    const head = [locked('core', '1.0.0'), ...users.map((user) => locked(user, '1.0.0', 'core'))];
+    const [line] = lockfileLines({ path: 'yarn.lock', packages: diffPackages([], head) });
+    const named = users.slice(0, 10).map((user) => `${user} 1.0.0`);
+    expect(line).toBe(`added core 1.0.0 (required by ${named.join(', ')}, 2 more)`);
   });
 });
 
@@ -67,8 +114,15 @@ describe('lockfileDiffs', () => {
     ];
     const diffs = await lockfileDiffs(github.client(), 'o/r', PULL, files);
     expect(diffs.map((diff) => [diff.path, lockfileLines(diff)])).toEqual([
-      ['pnpm-lock.yaml', ['added new 3.0.0', 'removed old 1.0.0', 'changed a 1.0.0 → 1.1.0']],
-      ['web/pnpm-lock.yaml', ['added b 1.0.0']],
+      [
+        'pnpm-lock.yaml',
+        [
+          'added new 3.0.0 (required by no other locked package)',
+          'removed old 1.0.0',
+          'changed a 1.0.0 → 1.1.0 (required by no other locked package)',
+        ],
+      ],
+      ['web/pnpm-lock.yaml', ['added b 1.0.0 (required by no other locked package)']],
     ]);
     const reads = github.calls.map((call) => call.path).filter((path) => !path.includes('compare'));
     expect(reads).toEqual([
@@ -78,6 +132,18 @@ describe('lockfileDiffs', () => {
     ]);
     expect(github.calls[0]?.path).toBe(`repos/o/r/compare/main...${HEAD}?per_page=1`);
     expect(github.writes()).toEqual([]);
+  });
+
+  it('shows what a bump pulled in, from the dependencies the head records', async () => {
+    const github = fake();
+    github.contents.set(`${MERGE_BASE}:pnpm-lock.yaml`, pnpm('a@1.0.0'));
+    const head = `${pnpm('a@2.0.0', 'b@1.0.0')}\nsnapshots:\n  a@2.0.0:\n    dependencies:\n      b: 1.0.0`;
+    github.contents.set(`${HEAD}:pnpm-lock.yaml`, head);
+    const [diff] = await lockfileDiffs(github.client(), 'o/r', PULL, [changed('pnpm-lock.yaml')]);
+    expect(lockfileLines(diff ?? { path: '', notRead: '' })).toEqual([
+      'added b 1.0.0 (required by a 2.0.0)',
+      'changed a 1.0.0 → 2.0.0 (required by no other locked package)',
+    ]);
   });
 
   it('reads a renamed lock file at its old path, and a removed one at the base alone', async () => {
