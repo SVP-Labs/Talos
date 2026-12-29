@@ -912,6 +912,99 @@ describe('reviewJob when a finding gets a reply on the same head', () => {
   });
 });
 
+describe('talos/lockfiles', () => {
+  const LOCK_BASE =
+    "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {integrity: x}\n";
+  const LOCK_HEAD = [
+    "lockfileVersion: '9.0'",
+    'packages:',
+    '  a@2.0.0:',
+    '    resolution: {integrity: x}',
+    '  b@1.0.0:',
+    '    resolution: {integrity: x}',
+    'snapshots:',
+    '  a@2.0.0:',
+    '    dependencies:',
+    '      b: 1.0.0',
+  ].join('\n');
+
+  /** The debt scenario, its PR also changing a lock file at `path`. */
+  function withLockfile(path = 'pnpm-lock.yaml'): FakePrGitHub {
+    const fake = debtScenario();
+    const files = fake.files.get(PR) ?? [];
+    const lock = { filename: path, status: 'modified', additions: 9, deletions: 4, changes: 13 };
+    fake.files.set(PR, [...files, lock]);
+    fake.contents.set(`${BASE}:${path}`, LOCK_BASE);
+    fake.contents.set(`${HEAD}:${path}`, LOCK_HEAD);
+    return fake;
+  }
+
+  const lockRuns = (fake: FakePrGitHub) =>
+    fake.bodies('POST', 'repos/o/r/check-runs').filter((run) => run.name === 'talos/lockfiles');
+
+  it("publishes a neutral run on the PR's head with what each lock file moved", async () => {
+    const fake = withLockfile();
+    const pull = fake.pulls.get(PR);
+    if (pull !== undefined) pull.draft = true;
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    const [run] = lockRuns(fake);
+    expect(run).toMatchObject({ head_sha: HEAD, conclusion: 'neutral' });
+    expect(output(run ?? {}).title).toBe('1 lock file: 1 added, 0 removed, 1 changed');
+    expect(output(run ?? {}).summary).toContain(
+      [
+        '```text',
+        'pnpm-lock.yaml',
+        '  added b 1.0.0 (required by a 2.0.0)',
+        '  changed a 1.0.0 → 2.0.0 (required by no other locked package)',
+        '```',
+      ].join('\n'),
+    );
+    expect(fake.calls.filter((c) => c.path.includes('pnpm-lock.yaml')).map((c) => c.path)).toEqual([
+      `repos/o/r/contents/pnpm-lock.yaml?ref=${BASE}`,
+      `repos/o/r/contents/pnpm-lock.yaml?ref=${HEAD}`,
+    ]);
+  });
+
+  it('names a lock file it cannot read as not read', async () => {
+    const fake = withLockfile('go.sum');
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    const [run] = lockRuns(fake);
+    expect(output(run ?? {}).title).toBe('1 lock file: 0 added, 0 removed, 0 changed; 1 not read');
+    expect(output(run ?? {}).summary).toContain(
+      'go.sum\n  not read: Talos does not parse its format',
+    );
+  });
+
+  it('publishes once per head', async () => {
+    const fake = withLockfile();
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    const edited = { payload: pullPayload('edited') };
+    await reviewJobWith(jobContext(fake, edited), deps(fakeModel(APPROVE)));
+    expect(lockRuns(fake)).toHaveLength(1);
+  });
+
+  it('publishes nothing when the PR changes no lock file, nor in the merge queue', async () => {
+    const fake = debtScenario();
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    expect(lockRuns(fake)).toEqual([]);
+    expect(fake.calls.some((c) => c.path.includes('/compare/'))).toBe(false);
+    const queued = withLockfile();
+    const payload = {
+      action: 'checks_requested',
+      merge_group: {
+        head_sha: GROUP_SHA,
+        head_ref: `refs/heads/gh-readonly-queue/main/pr-${PR}-${BASE}`,
+        base_sha: BASE,
+      },
+    };
+    await reviewJobWith(
+      jobContext(queued, { event: 'merge_group', payload }),
+      deps(fakeModel(APPROVE)),
+    );
+    expect(lockRuns(queued)).toEqual([]);
+  });
+});
+
 describe('reviewJob on a merge group', () => {
   const groupPayload = (action = 'checks_requested') => ({
     action,

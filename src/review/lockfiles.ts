@@ -1,15 +1,18 @@
 import { posix } from 'node:path';
 import { z } from 'zod';
-import { isLockfile } from './prompt.js';
+import { fence, isLockfile } from './prompt.js';
 import type { Pull, PullFile } from './types.js';
 import { LOCKFILE_NAMES, type Locked, parseLockfile } from '../checks/supply/lockfiles/index.js';
 import { type GitHub, GitHubError } from '../github/api.js';
+import { type CheckRunFields, createCheckRun, listCheckRuns } from '../github/checks.js';
 import { readFileAt } from '../github/contents.js';
 
 /**
  * What a pull request moved in each lock file it changes, read through the API at the merge base
  * and the head: the PR's code is never checked out or run.
  */
+
+const LOCKFILES_CHECK = 'talos/lockfiles';
 
 /** Beyond this many changed lock files, the rest are named as not read. */
 const MAX_LOCKFILES = 20;
@@ -218,4 +221,51 @@ export function lockfileLines(diff: LockfileDiff): string[] {
   if ('notRead' in diff) return [`not read: ${diff.notRead}`];
   const lines = movedLines(diff.packages);
   return lines.length === 0 ? ['no package added, removed or changed'] : lines;
+}
+
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+function title(diffs: readonly LockfileDiff[]): string {
+  const read = diffs.flatMap((diff) => ('packages' in diff ? [diff.packages] : []));
+  const total = (key: keyof Packages) => read.reduce((sum, p) => sum + p[key].length, 0);
+  const notRead = diffs.length - read.length;
+  const moved = `${total('added')} added, ${total('removed')} removed, ${total('changed')} changed`;
+  const missing = notRead === 0 ? '' : `; ${notRead} not read`;
+  return `${count(diffs.length, 'lock file')}: ${moved}${missing}`;
+}
+
+/** `talos/lockfiles`: neutral whatever moved, since it informs and never blocks. */
+function lockfilesFields(diffs: readonly LockfileDiff[]): CheckRunFields {
+  const text = diffs
+    .flatMap((diff) => [diff.path, ...lockfileLines(diff).map((line) => `  ${line}`)])
+    .join('\n');
+  return {
+    conclusion: 'neutral',
+    output: {
+      title: title(diffs),
+      summary: [
+        'The packages each lock file this PR changes adds, removes and changes, read through the',
+        'API at the merge base and the head. A lock file named as not read was not compared.',
+        '',
+        fence(text, 'text'),
+      ].join('\n'),
+    },
+  };
+}
+
+/**
+ * Publishes `talos/lockfiles` on the head when the PR changes a lock file, once per head: a later
+ * event on the same head reads the same files.
+ */
+export async function publishLockfiles(
+  gh: GitHub,
+  repo: string,
+  app: string,
+  head: { readonly sha: string; readonly diffs: readonly LockfileDiff[] },
+): Promise<void> {
+  if (head.diffs.length === 0) return;
+  const runs = await listCheckRuns(gh, repo, head.sha, { name: LOCKFILES_CHECK, app });
+  if (runs.length > 0) return;
+  const fields = lockfilesFields(head.diffs);
+  await createCheckRun(gh, repo, { name: LOCKFILES_CHECK, headSha: head.sha, ...fields });
 }
