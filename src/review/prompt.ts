@@ -137,20 +137,21 @@ function system(input: PromptInput): string {
   ].join('\n');
 }
 
-/** Cuts at a whole line, saying where. */
-function capped(text: string, budget: number): string {
+/** `text` cut to whole lines within `budget` characters, then `note` saying so; else all of it. */
+export function cutAtLine(text: string, budget: number, note: string): string {
   if (text.length <= budget) return text;
   const cut = text.lastIndexOf('\n', budget);
-  const note = `(cut: the reviewer reads at most ${LIMITS.diff} characters of lock file packages)`;
   return cut <= 0 ? note : `${text.slice(0, cut)}\n${note}`;
 }
+
+const LOCKFILES_CUT = `(cut: the reviewer reads at most ${LIMITS.diff} characters of lock file packages)`;
 
 /** Each lock file's packages, capped like the diff: all of them together. */
 function lockfileTexts(input: PromptInput): Map<string, string> {
   const texts = new Map<string, string>();
   let budget: number = LIMITS.diff;
   for (const { path, text } of input.lockfiles) {
-    const shown = capped(text, Math.max(0, budget));
+    const shown = cutAtLine(text, Math.max(0, budget), LOCKFILES_CUT);
     budget -= shown.length;
     texts.set(path, shown);
   }

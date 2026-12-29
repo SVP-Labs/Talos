@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { z } from 'zod';
-import { fence, isLockfile } from './prompt.js';
+import { cutAtLine, fence, isLockfile } from './prompt.js';
 import type { Pull, PullFile } from './types.js';
 import { LOCKFILE_NAMES, type Locked, parseLockfile } from '../checks/supply/lockfiles/index.js';
 import { type GitHub, GitHubError } from '../github/api.js';
@@ -16,6 +16,9 @@ const LOCKFILES_CHECK = 'talos/lockfiles';
 
 /** Beyond this many changed lock files, the rest are named as not read. */
 const MAX_LOCKFILES = 20;
+
+/** The lines a `talos/lockfiles` summary shows, well within GitHub's 65,535 characters. */
+const MAX_SUMMARY_TEXT = 60_000;
 
 /** The packages requiring one that are named; the rest are counted. */
 const MAX_DEPENDENTS = 10;
@@ -257,6 +260,8 @@ function title(diffs: readonly LockfileDiff[]): string {
   return `${count(diffs.length, 'lock file')}: ${moved}${missing}`;
 }
 
+const SUMMARY_CUT = `(cut: this run shows at most ${MAX_SUMMARY_TEXT} characters of packages)`;
+
 /** `talos/lockfiles`: neutral whatever moved, since it informs and never blocks. */
 function lockfilesFields(diffs: readonly LockfileDiff[]): CheckRunFields {
   const text = diffs
@@ -270,7 +275,7 @@ function lockfilesFields(diffs: readonly LockfileDiff[]): CheckRunFields {
         'The packages each lock file this PR changes adds, removes and changes, read through the',
         'API at the merge base and the head. A lock file named as not read was not compared.',
         '',
-        fence(text, 'text'),
+        fence(cutAtLine(text, MAX_SUMMARY_TEXT, SUMMARY_CUT), 'text'),
       ].join('\n'),
     },
   };
