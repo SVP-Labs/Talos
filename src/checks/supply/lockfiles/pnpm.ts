@@ -2,6 +2,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import {
   before,
+  dependencyTable,
   fromFile,
   fromGit,
   fromUrl,
@@ -9,6 +10,8 @@ import {
   type Locked,
   npmSource,
   PUBLIC_REGISTRY,
+  requiring,
+  tableNames,
   type Source,
   splitSpec,
 } from './locked.js';
@@ -20,9 +23,22 @@ const resolution = z.looseObject({
   directory: z.string().optional(),
 });
 
-const entry = z.looseObject({ resolution: resolution.optional(), version: z.string().optional() });
+const tables = { dependencies: dependencyTable, optionalDependencies: dependencyTable };
 
-const lockfile = z.looseObject({ packages: z.record(z.string(), entry).nullish() });
+const entry = z.looseObject({
+  resolution: resolution.optional(),
+  version: z.string().optional(),
+  ...tables,
+});
+
+const snapshot = z.looseObject(tables);
+
+const lockfile = z.looseObject({
+  packages: z.record(z.string(), entry).nullish(),
+  snapshots: z.record(z.string(), snapshot).nullish(),
+});
+
+type Tables = z.infer<typeof snapshot>;
 
 type Entry = z.infer<typeof entry>;
 
@@ -41,20 +57,34 @@ function sourceOf(name: string, keyVersion: string, locked: Entry): Source {
   return PUBLIC_REGISTRY;
 }
 
+/** A key without version 6's leading `/` or the `(…)` naming the peers it was resolved with. */
+const packageKey = (key: string): string => before(key.replace(/^\//, ''), ['(']);
+
+/** Version 9 keeps dependencies in `snapshots`, one per set of peers; version 6 in `packages`. */
+function snapshotsByPackage(snapshots: Readonly<Record<string, Tables>>): Map<string, Tables[]> {
+  const byPackage = new Map<string, Tables[]>();
+  for (const [key, found] of Object.entries(snapshots)) {
+    byPackage.set(packageKey(key), [...(byPackage.get(packageKey(key)) ?? []), found]);
+  }
+  return byPackage;
+}
+
 /**
  * `pnpm-lock.yaml` (lockfile versions 6 and 9): every package under `packages`, keyed
  * `name@version`, where a git or tarball dependency's version is its URL.
  */
 export function parsePnpmLock(text: string): Locked[] {
-  const packages = lockfile.parse(parse(text)).packages ?? {};
-  return Object.entries(packages).map(([key, found]) => {
-    const { name, rest } = splitSpec(key.replace(/^\//, ''));
-    const keyVersion = before(rest, ['(']);
+  const parsed = lockfile.parse(parse(text));
+  const snapshots = snapshotsByPackage(parsed.snapshots ?? {});
+  return Object.entries(parsed.packages ?? {}).map(([key, found]) => {
+    const { name, rest: keyVersion } = splitSpec(packageKey(key));
+    const all = [found, ...(snapshots.get(packageKey(key)) ?? [])];
     return {
       ecosystem: 'npm',
       name,
       version: found.version ?? keyVersion,
       source: sourceOf(name, keyVersion, found),
+      ...requiring(all.flatMap((t) => tableNames(t.dependencies, t.optionalDependencies))),
     };
   });
 }

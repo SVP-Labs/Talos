@@ -1,12 +1,15 @@
 import { parse } from 'smol-toml';
 import { z } from 'zod';
 import {
+  dependencyTable,
   fromFile,
   fromGit,
   fromUrl,
   LOCAL,
   type Locked,
   PUBLIC_REGISTRY,
+  requiring,
+  tableNames,
   type Source,
 } from './locked.js';
 
@@ -19,17 +22,27 @@ const uvSource = z.looseObject({
   path: z.string().optional(),
 });
 
-const uvLock = z.looseObject({
-  package: z
-    .array(
-      z.looseObject({
-        name: z.string(),
-        version: z.string().optional(),
-        source: uvSource.optional(),
-      }),
-    )
-    .default([]),
+const uvDependencies = z.array(z.looseObject({ name: z.string() })).default([]);
+
+const uvPackage = z.looseObject({
+  name: z.string(),
+  version: z.string().optional(),
+  source: uvSource.optional(),
+  dependencies: uvDependencies,
+  'optional-dependencies': z.record(z.string(), uvDependencies).default({}),
+  'dev-dependencies': z.record(z.string(), uvDependencies).default({}),
 });
+
+const uvLock = z.looseObject({ package: z.array(uvPackage).default([]) });
+
+/** Every dependency of a uv package: its own, its extras' and its development groups'. */
+function uvRequires(found: z.infer<typeof uvPackage>): string[] {
+  return [
+    found.dependencies,
+    ...Object.values(found['optional-dependencies']),
+    ...Object.values(found['dev-dependencies']),
+  ].flatMap((list) => list.map((dependency) => dependency.name));
+}
 
 function uvSourceOf(source: z.infer<typeof uvSource> | undefined): Source {
   if (source?.registry !== undefined) {
@@ -48,6 +61,7 @@ export function parseUvLock(text: string): Locked[] {
     name: found.name,
     version: found.version ?? '0',
     source: uvSourceOf(found.source),
+    ...requiring(uvRequires(found)),
   }));
 }
 
@@ -56,7 +70,12 @@ const poetrySource = z.looseObject({ type: z.string(), url: z.string().default('
 const poetryLock = z.looseObject({
   package: z
     .array(
-      z.looseObject({ name: z.string(), version: z.string(), source: poetrySource.optional() }),
+      z.looseObject({
+        name: z.string(),
+        version: z.string(),
+        source: poetrySource.optional(),
+        dependencies: dependencyTable,
+      }),
     )
     .default([]),
 });
@@ -89,5 +108,6 @@ export function parsePoetryLock(text: string): Locked[] {
     name: found.name,
     version: found.version,
     source: poetrySourceOf(found.source),
+    ...requiring(tableNames(found.dependencies)),
   }));
 }

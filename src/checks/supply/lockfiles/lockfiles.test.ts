@@ -288,6 +288,148 @@ describe('parseLockfile', () => {
   });
 });
 
+const requires = (path: string, text: string): string[] =>
+  parseLockfile(path, text).map((p) => `${p.name}: ${(p.requires ?? []).join(' ')}`.trim());
+
+describe('the dependencies a lockfile records', () => {
+  it('reads pnpm-lock.yaml version 9 from its snapshots, every set of peers together', () => {
+    const v9 = [
+      "lockfileVersion: '9.0'",
+      'packages:',
+      '  a@1.0.0:',
+      '    resolution: {integrity: sha512-a}',
+      '  b@2.0.0:',
+      '    resolution: {integrity: sha512-b}',
+      'snapshots:',
+      '  a@1.0.0(c@1.0.0):',
+      '    dependencies:',
+      '      b: 2.0.0',
+      '  a@1.0.0:',
+      '    optionalDependencies:',
+      '      c: 1.0.0',
+      '  b@2.0.0: {}',
+    ].join('\n');
+    expect(requires('pnpm-lock.yaml', v9)).toEqual(['a: b c', 'b:']);
+  });
+
+  it('reads pnpm-lock.yaml version 6 from its packages', () => {
+    const v6 = [
+      "lockfileVersion: '6.0'",
+      'packages:',
+      '  /a@1.0.0(c@1.0.0):',
+      '    resolution: {integrity: sha512-a}',
+      '    dependencies:',
+      '      b: 2.0.0',
+      '  /b@2.0.0:',
+      '    resolution: {integrity: sha512-b}',
+    ].join('\n');
+    expect(requires('pnpm-lock.yaml', v6)).toEqual(['a: b', 'b:']);
+  });
+
+  it('reads both package-lock.json versions', () => {
+    const v3 = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'np', dependencies: { a: '^1.0.0' } },
+        'node_modules/a': {
+          version: '1.0.0',
+          dependencies: { b: '^2.0.0' },
+          optionalDependencies: { c: '^1.0.0' },
+        },
+        'node_modules/b': { version: '2.0.0' },
+      },
+    });
+    expect(requires('package-lock.json', v3)).toEqual(['a: b c', 'b:']);
+    const v1 = JSON.stringify({
+      lockfileVersion: 1,
+      dependencies: { a: { version: '1.0.0', requires: { b: '^2.0.0' } }, b: { version: '2.0.0' } },
+    });
+    expect(requires('npm-shrinkwrap.json', v1)).toEqual(['a: b', 'b:']);
+  });
+
+  it('reads both yarn.lock formats', () => {
+    const v1 = [
+      '# yarn lockfile v1',
+      '',
+      'a@^1.0.0:',
+      '  version "1.0.0"',
+      '  dependencies:',
+      '    b "^2.0.0"',
+      '    "@s/c" "^1.0.0"',
+      '  optionalDependencies:',
+      '    d "^1.0.0"',
+      '  integrity sha512-a',
+      '',
+      'b@^2.0.0:',
+      '  version "2.0.0"',
+    ].join('\n');
+    expect(requires('yarn.lock', v1)).toEqual(['a: b @s/c d', 'b:']);
+    const berry = [
+      '__metadata:',
+      '  version: 8',
+      '"a@npm:^1.0.0":',
+      '  version: 1.0.0',
+      '  resolution: "a@npm:1.0.0"',
+      '  dependencies:',
+      '    b: "npm:^2.0.0"',
+      '"b@npm:^2.0.0":',
+      '  version: 2.0.0',
+      '  resolution: "b@npm:2.0.0"',
+    ].join('\n');
+    expect(requires('yarn.lock', berry)).toEqual(['a: b', 'b:']);
+  });
+
+  it('reads uv.lock and poetry.lock', () => {
+    const uv = [
+      'version = 1',
+      '[[package]]',
+      'name = "app"',
+      'version = "0.1.0"',
+      'source = { virtual = "." }',
+      'dependencies = [{ name = "requests" }]',
+      '[package.optional-dependencies]',
+      'socks = [{ name = "markdown" }]',
+      '[package.dev-dependencies]',
+      'dev = [{ name = "pytest" }]',
+    ].join('\n');
+    expect(requires('uv.lock', uv)).toEqual(['app: requests markdown pytest']);
+    const poetry = [
+      '[[package]]',
+      'name = "requests"',
+      'version = "2.32.3"',
+      '[package.dependencies]',
+      'six = ">=1.16"',
+      'Markdown = { version = "^3.5", optional = true }',
+    ].join('\n');
+    expect(requires('poetry.lock', poetry)).toEqual(['requests: six Markdown']);
+  });
+
+  it('reads composer.lock, an empty require written as a list', () => {
+    const composer = JSON.stringify({
+      packages: [
+        { name: 'psr/log', version: '3.0.2', require: { php: '>=8.0', 'psr/clock': '^1' } },
+        { name: 'psr/clock', version: '1.0.0', require: [] },
+      ],
+    });
+    expect(requires('composer.lock', composer)).toEqual(['psr/log: php psr/clock', 'psr/clock:']);
+  });
+
+  it('reads Cargo.lock, a dependency named with its version and source', () => {
+    const cargo = [
+      'version = 4',
+      '[[package]]',
+      'name = "app"',
+      'version = "0.1.0"',
+      'dependencies = [',
+      '  "either",',
+      '  "rand 0.8.5",',
+      '  "rand 0.9.0 (registry+https://github.com/rust-lang/crates.io-index)",',
+      ']',
+    ].join('\n');
+    expect(requires('Cargo.lock', cargo)).toEqual(['app: either rand']);
+  });
+});
+
 describe('lockfile helpers', () => {
   it('finds tracked lockfiles anywhere', () => {
     const facts = repoFacts(['a/Cargo.lock', 'pnpm-lock.yaml', 'src/x.ts', 'vendor/uv.lock'], []);

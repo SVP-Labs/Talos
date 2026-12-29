@@ -20,7 +20,27 @@ export type Locked = {
   readonly source: Source;
   /** The licences the lockfile itself records for the version, where it records any. */
   readonly licences?: readonly string[];
+  /** The names of the packages the version depends on, where the lockfile records them. */
+  readonly requires?: readonly string[];
 };
+
+/**
+ * A lockfile's table of dependencies, keyed by name. A malformed one is left out rather than
+ * failing the lockfile: Composer writes an empty table as `[]`.
+ */
+export const dependencyTable = z.record(z.string(), z.unknown()).optional().catch(undefined);
+
+/** The names in a version's dependency tables. */
+export function tableNames(
+  ...tables: readonly (Readonly<Record<string, unknown>> | undefined)[]
+): string[] {
+  return tables.flatMap((table) => (table === undefined ? [] : Object.keys(table)));
+}
+
+/** The `requires` of a version depending on `names`, left out when it depends on none. */
+export function requiring(names: readonly string[]): { readonly requires?: readonly string[] } {
+  return names.length === 0 ? {} : { requires: [...new Set(names)] };
+}
 
 export const PUBLIC_REGISTRY: Source = { kind: 'registry', public: true };
 export const LOCAL: Source = { kind: 'local' };
