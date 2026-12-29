@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { diffPackages, type LockfileDiff, lockfileDiffs, lockfileLines } from './lockfiles.js';
+import { z } from 'zod';
+import {
+  diffPackages,
+  type LockfileDiff,
+  lockfileDiffs,
+  lockfileLines,
+  publishLockfiles,
+} from './lockfiles.js';
 import { FakePrGitHub, HEAD } from './test/fake.js';
 import type { PullFile } from './types.js';
 import type { Locked } from '../checks/supply/lockfiles/index.js';
@@ -244,5 +251,27 @@ describe('lockfileDiffs', () => {
       changed('yarn.lock', 'added'),
     ]);
     expect(github.calls[0]?.path).toBe(`repos/o/r/compare/release/1.x...${HEAD}?per_page=1&page=2`);
+  });
+});
+
+describe('publishLockfiles', () => {
+  it("cuts a summary at a whole line within GitHub's limit, saying so", async () => {
+    const github = fake();
+    const name = (i: number) => `package-${String(i).padStart(5, '0')}-${'x'.repeat(60)}`;
+    const added = Array.from({ length: 2000 }, (_, i) => ({
+      name: name(i),
+      from: [],
+      to: ['1.0.0'],
+      requiredBy: [],
+    }));
+    const diffs = [{ path: 'yarn.lock', packages: { added, removed: [], changed: [] } }];
+    await publishLockfiles(github.client(), 'o/r', 'talos-reviewer[bot]', { sha: HEAD, diffs });
+    const [run] = github.bodies('POST', 'repos/o/r/check-runs');
+    const output = z.object({ title: z.string(), summary: z.string() }).parse(run?.output);
+    expect(output.title).toBe('1 lock file: 2000 added, 0 removed, 0 changed');
+    expect(output.summary.length).toBeLessThan(65_535);
+    expect(output.summary).toMatch(
+      /\(required by no other locked package\)\n\(cut: this run shows at most 60000 characters of packages\)\n```$/,
+    );
   });
 });
