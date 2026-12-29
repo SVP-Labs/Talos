@@ -130,7 +130,7 @@ describe('lockfileDiffs', () => {
       `repos/o/r/contents/pnpm-lock.yaml?ref=${HEAD}`,
       `repos/o/r/contents/web/pnpm-lock.yaml?ref=${HEAD}`,
     ]);
-    expect(github.calls[0]?.path).toBe(`repos/o/r/compare/main...${HEAD}?per_page=1`);
+    expect(github.calls[0]?.path).toBe(`repos/o/r/compare/main...${HEAD}?per_page=1&page=2`);
     expect(github.writes()).toEqual([]);
   });
 
@@ -213,6 +213,6 @@ describe('lockfileDiffs', () => {
     await lockfileDiffs(github.client(), 'o/r', { baseRef: 'release/1.x', headSha: HEAD }, [
       changed('yarn.lock', 'added'),
     ]);
-    expect(github.calls[0]?.path).toBe(`repos/o/r/compare/release/1.x...${HEAD}?per_page=1`);
+    expect(github.calls[0]?.path).toBe(`repos/o/r/compare/release/1.x...${HEAD}?per_page=1&page=2`);
   });
 });
