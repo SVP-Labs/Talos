@@ -15,7 +15,7 @@ import {
   repoProperties,
 } from './github.js';
 import { extensionFiles } from './guard.js';
-import { lockfileDiffs, publishLockfiles } from './lockfiles.js';
+import { type LockfileDiff, lockfileDiffs, publishLockfiles } from './lockfiles.js';
 import { claudeCodeModel } from './model.js';
 import {
   CHECK_NAME,
@@ -298,6 +298,25 @@ function secondLook(gh: GitHub, ctx: JobContext, headSha: string): SecondLook {
   };
 }
 
+type Lockfiles = { readonly diffs: readonly LockfileDiff[]; readonly outcomes: JobOutcome[] };
+
+/**
+ * What each lock file the PR changes moved, published as `talos/lockfiles`. That run only informs,
+ * so a failure here is reported as a job of its own and never keeps `talos/review` from being
+ * decided; the reviewer then sees the lock files it could not read named as such.
+ */
+async function lockfilesOf(gh: GitHub, ctx: JobContext, facts: ReviewFacts): Promise<Lockfiles> {
+  let diffs: readonly LockfileDiff[] = [];
+  try {
+    diffs = await lockfileDiffs(gh, ctx.repo, facts.pull, facts.files);
+    await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
+    return { diffs, outcomes: [] };
+  } catch (error) {
+    const detail = `talos/lockfiles not published: ${safeDetail(error)}`;
+    return { diffs, outcomes: [{ job: 'lockfiles', result: 'failed', detail }] };
+  }
+}
+
 async function decideAndPublish(
   gh: GitHub,
   ctx: JobContext,
@@ -308,14 +327,13 @@ async function decideAndPublish(
   if (facts.pull.state !== 'open') {
     return [{ job: 'review', result: 'skipped', detail: 'the PR is closed' }];
   }
-  const diffs =
-    target.group === undefined ? await lockfileDiffs(gh, ctx.repo, facts.pull, facts.files) : [];
-  await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
+  const lockfiles: Lockfiles =
+    target.group === undefined ? await lockfilesOf(gh, ctx, facts) : { diffs: [], outcomes: [] };
   const run: ReviewerRun | undefined =
     target.group === undefined
       ? await runReviewer(
           gh,
-          { ...facts, lockfiles: diffs },
+          { ...facts, lockfiles: lockfiles.diffs },
           deps,
           secondLook(gh, ctx, facts.pull.headSha),
         )
@@ -327,6 +345,7 @@ async function decideAndPublish(
   await publish(gh, ctx, headSha, checkFields(decision, state, run));
   const where = target.group === undefined ? `#${target.pr}` : `#${target.pr} in the merge queue`;
   return [
+    ...lockfiles.outcomes,
     ...(run === undefined ? [] : [reviewerOutcome(run)]),
     { job: 'review', result: 'done', detail: `${CHECK_NAME} ${state} on ${where}` },
   ];
