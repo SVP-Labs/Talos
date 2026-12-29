@@ -178,18 +178,38 @@ async function mergeBase(gh: GitHub, repo: string, pull: Refs): Promise<string> 
   return comparison.parse(raw).merge_base_commit.sha;
 }
 
-/** What the PR moved in each lock file it changes, in the order GitHub lists them. */
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** GitHub lists at most 3,000 of a PR's files: a lock file among the rest can't be found. */
+function unlisted(pull: Pick<Pull, 'changedFiles'>, files: readonly PullFile[]): LockfileDiff[] {
+  const missing = pull.changedFiles - files.length;
+  if (missing <= 0) return [];
+  const path = `(${count(missing, 'changed file')} GitHub did not list)`;
+  return [{ path, notRead: 'a lock file among them could not be found' }];
+}
+
+/**
+ * What the PR moved in each lock file it changes, in the order GitHub lists them. Without the
+ * merge base nothing can be compared, so every lock file is named as not read.
+ */
 export async function lockfileDiffs(
   gh: GitHub,
   repo: string,
-  pull: Pick<Pull, 'baseRef' | 'headSha'>,
+  pull: Pick<Pull, 'baseRef' | 'headSha' | 'changedFiles'>,
   files: readonly PullFile[],
 ): Promise<LockfileDiff[]> {
   const changed = files.filter((file) => isLockfile(file.path));
-  if (changed.length === 0) return [];
-  const base = await mergeBase(gh, repo, { base: pull.baseRef, head: pull.headSha });
+  const beyond = unlisted(pull, files);
+  if (changed.length === 0) return beyond;
+  let base: string;
+  try {
+    base = await mergeBase(gh, repo, { base: pull.baseRef, head: pull.headSha });
+  } catch {
+    const notRead = 'GitHub did not report the merge base to read it at';
+    return [...changed.map((file) => ({ path: file.path, notRead })), ...beyond];
+  }
   const refs = { base, head: pull.headSha };
-  return Promise.all(
+  const diffs = await Promise.all(
     changed.map((file, index) =>
       index < MAX_LOCKFILES
         ? diffOf(gh, repo, file, refs)
@@ -199,6 +219,7 @@ export async function lockfileDiffs(
           }),
     ),
   );
+  return [...diffs, ...beyond];
 }
 
 const versions = (list: readonly string[]): string => list.join(', ');
@@ -226,8 +247,6 @@ export function lockfileLines(diff: LockfileDiff): string[] {
   const lines = movedLines(diff.packages);
   return lines.length === 0 ? ['no package added, removed or changed'] : lines;
 }
-
-const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 function title(diffs: readonly LockfileDiff[]): string {
   const read = diffs.flatMap((diff) => ('packages' in diff ? [diff.packages] : []));

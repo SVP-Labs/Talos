@@ -18,7 +18,7 @@ function changed(path: string, status = 'modified', previousPath?: string): Pull
   return { path, status, previousPath, changes: 10, patch: undefined };
 }
 
-const PULL = { baseRef: 'main', headSha: HEAD };
+const PULL = { baseRef: 'main', headSha: HEAD, changedFiles: 0 };
 
 const pnpm = (...packages: string[]): string =>
   [
@@ -195,6 +195,36 @@ describe('lockfileDiffs', () => {
     ]);
   });
 
+  it('names every lock file as not read when GitHub does not report the merge base', async () => {
+    const github = fake();
+    github.failures.set(`GET repos/o/r/compare/main...${HEAD}`, 502);
+    const files = [changed('pnpm-lock.yaml'), changed('web/yarn.lock')];
+    const diffs = await lockfileDiffs(github.client(), 'o/r', PULL, files);
+    const notRead = 'GitHub did not report the merge base to read it at';
+    expect(diffs).toEqual([
+      { path: 'pnpm-lock.yaml', notRead },
+      { path: 'web/yarn.lock', notRead },
+    ]);
+    expect(github.calls.filter((c) => c.path.includes('/contents/'))).toEqual([]);
+  });
+
+  it('names the files GitHub did not list, a lock file among them unread', async () => {
+    const github = fake();
+    const notRead = 'a lock file among them could not be found';
+    const listed = [changed('src/a.ts')];
+    const pull = { ...PULL, changedFiles: 3002 };
+    expect(await lockfileDiffs(github.client(), 'o/r', pull, listed)).toEqual([
+      { path: '(3001 changed files GitHub did not list)', notRead },
+    ]);
+    github.contents.set(`${HEAD}:yarn.lock`, '# yarn lockfile v1\n');
+    const diffs = await lockfileDiffs(github.client(), 'o/r', { ...PULL, changedFiles: 3 }, [
+      changed('yarn.lock', 'added'),
+      changed('src/a.ts'),
+    ]);
+    expect(diffs.at(-1)).toEqual({ path: '(1 changed file GitHub did not list)', notRead });
+    expect(diffs[0]).toMatchObject({ path: 'yarn.lock', packages: {} });
+  });
+
   it('reads at most 20 lock files and names the rest as not read', async () => {
     const github = fake();
     const files = Array.from({ length: 21 }, (_, i) => changed(`p${i}/yarn.lock`, 'added'));
@@ -210,7 +240,7 @@ describe('lockfileDiffs', () => {
   it('reads through the API with the base branch named in the comparison', async () => {
     const github = fake();
     github.contents.set(`${HEAD}:yarn.lock`, '# yarn lockfile v1\n');
-    await lockfileDiffs(github.client(), 'o/r', { baseRef: 'release/1.x', headSha: HEAD }, [
+    await lockfileDiffs(github.client(), 'o/r', { ...PULL, baseRef: 'release/1.x' }, [
       changed('yarn.lock', 'added'),
     ]);
     expect(github.calls[0]?.path).toBe(`repos/o/r/compare/release/1.x...${HEAD}?per_page=1&page=2`);
