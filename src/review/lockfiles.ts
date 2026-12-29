@@ -164,12 +164,16 @@ async function diffOf(gh: GitHub, repo: string, file: PullFile, refs: Refs): Pro
 
 const comparison = z.object({ merge_base_commit: z.object({ sha: z.string().min(1) }) });
 
-/** Where the PR's diff starts: the merge base of its base branch and its head. */
+/**
+ * Where the PR's diff starts: the merge base of its base branch and its head. The first page of a
+ * comparison lists up to 300 changed files with their patches; any later page leaves the files
+ * out and still names the merge base, so this asks for the second page of one commit each.
+ */
 async function mergeBase(gh: GitHub, repo: string, pull: Refs): Promise<string> {
   const base = pull.base.split('/').map(encodeURIComponent).join('/');
   const raw = await gh.request<unknown>(
     'GET',
-    `repos/${repo}/compare/${base}...${pull.head}?per_page=1`,
+    `repos/${repo}/compare/${base}...${pull.head}?per_page=1&page=2`,
   );
   return comparison.parse(raw).merge_base_commit.sha;
 }
