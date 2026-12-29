@@ -23,7 +23,7 @@ export const LIMITS = {
   reply: 4_000,
 } as const;
 
-/** Generated lock files: the reviewer reads the manifest change, and only counts these. */
+/** Generated lock files: the reviewer reads Talos's summary of their packages, never their diff. */
 const LOCK_FILES: ReadonlySet<string> = new Set([
   'package-lock.json',
   'npm-shrinkwrap.json',
@@ -87,6 +87,8 @@ export type PromptInput = {
   readonly issue:
     { readonly number: number; readonly title: string; readonly body: string } | undefined;
   readonly contents: readonly { readonly path: string; readonly text: string }[];
+  /** What each changed lock file moved, by its path, shown in place of its diff. */
+  readonly lockfiles: readonly { readonly path: string; readonly text: string }[];
   /** Replied-to findings when it looks again at a head it requested changes on; else empty. */
   readonly answered: readonly Answered[];
   readonly rubric: string;
@@ -114,7 +116,8 @@ const DEPENDENCY_BUMP = [
   '   the packages it names, from and to the versions it names. A manifest change the PR does',
   '   not describe is a finding.',
   '',
-  'A lock file is counted, not shown: that alone is not a finding.',
+  'A lock file is shown as the packages it moved, never as its diff, or named as not read:',
+  'that alone is not a finding.',
 ].join('\n');
 
 function system(input: PromptInput): string {
@@ -134,11 +137,34 @@ function system(input: PromptInput): string {
   ].join('\n');
 }
 
-function diffOf(file: PullFile): string {
+/** Cuts at a whole line, saying where. */
+function capped(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  const cut = text.lastIndexOf('\n', budget);
+  const note = `(cut: the reviewer reads at most ${LIMITS.diff} characters of lock file packages)`;
+  return cut <= 0 ? note : `${text.slice(0, cut)}\n${note}`;
+}
+
+/** Each lock file's packages, capped like the diff: all of them together. */
+function lockfileTexts(input: PromptInput): Map<string, string> {
+  const texts = new Map<string, string>();
+  let budget: number = LIMITS.diff;
+  for (const { path, text } of input.lockfiles) {
+    const shown = capped(text, Math.max(0, budget));
+    budget -= shown.length;
+    texts.set(path, shown);
+  }
+  return texts;
+}
+
+function diffOf(file: PullFile, lockfiles: ReadonlyMap<string, string>): string {
   const from = file.previousPath ?? file.path;
   const header = `diff --git a/${from} b/${file.path}\n(${file.status})`;
   if (isLockfile(file.path)) {
-    return `${header}\n(a lock file: ${file.changes} lines changed, not shown)`;
+    const packages = lockfiles.get(file.path);
+    const lines = `a lock file: ${file.changes} lines changed`;
+    if (packages === undefined) return `${header}\n(${lines}; Talos did not read its packages)`;
+    return `${header}\n(${lines}; its packages, as Talos read them at base and head:)\n${packages}`;
   }
   if (file.patch === undefined) return `${header}\n(GitHub shows no diff: binary, or too large)`;
   return `${header}\n${file.patch}`;
@@ -192,6 +218,11 @@ function authorLine(author: string | undefined): string {
     : `GitHub reports its author as \`${author}\`.`;
 }
 
+function diffText(input: PromptInput): string {
+  const lockfiles = lockfileTexts(input);
+  return input.files.map((file) => diffOf(file, lockfiles)).join('\n');
+}
+
 /** The prompt for one review of the PR's head. */
 export function buildPrompt(input: PromptInput): Prompt {
   const { pull } = input;
@@ -210,7 +241,7 @@ export function buildPrompt(input: PromptInput): Prompt {
     '',
     '## The diff',
     '',
-    fence(input.files.map(diffOf).join('\n'), 'diff'),
+    fence(diffText(input), 'diff'),
     '',
     ...contentSection(input),
     ...replySection(input.answered),

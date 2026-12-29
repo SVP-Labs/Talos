@@ -975,6 +975,19 @@ describe('talos/lockfiles', () => {
     );
   });
 
+  it("gives the reviewer's prompt the same packages, in place of the lock file's diff", async () => {
+    const fake = withLockfile();
+    const model = fakeModel(APPROVE);
+    await reviewJobWith(jobContext(fake), deps(model));
+    expect(model.prompts[0]?.user).toContain(
+      [
+        '(a lock file: 13 lines changed; its packages, as Talos read them at base and head:)',
+        'added b 1.0.0 (required by a 2.0.0)',
+        'changed a 1.0.0 → 2.0.0 (required by no other locked package)',
+      ].join('\n'),
+    );
+  });
+
   it('publishes once per head', async () => {
     const fake = withLockfile();
     await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));

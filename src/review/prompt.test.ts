@@ -36,6 +36,7 @@ const INPUT: PromptInput = {
     body: '### Acceptance criteria\n\n- [ ] commas parse',
   },
   contents: [{ path: 'src/a.ts', text: 'const s = "```";\n' }],
+  lockfiles: [{ path: 'pnpm-lock.yaml', text: 'changed a 1.0.0 → 2.0.0 (required by b 1.0.0)' }],
   answered: [],
   rubric: '# Review a pull request\n\nAnswer with JSON.',
   engineering: '# ENGINEERING\n\nRules.',
@@ -98,6 +99,9 @@ describe('buildPrompt', () => {
       'Every file the diff touches is a dependency manifest or\n   a lock file. Any other change is a finding.',
     );
     expect(bump.system).toContain('A manifest change the PR does\n   not describe is a finding.');
+    expect(bump.system).toContain(
+      'A lock file is shown as the packages it moved, never as its diff, or named as not read:\nthat alone is not a finding.',
+    );
     expect(bump.user).toContain('GitHub reports its author as `dependabot[bot]`.');
   });
 
@@ -127,10 +131,18 @@ describe('buildPrompt', () => {
     },
   );
 
-  it('counts a lock file and names a file with no diff, instead of showing them', () => {
+  it('shows a lock file as its packages and names a file with no diff, instead of their diffs', () => {
     const { user } = buildPrompt(INPUT);
     expect(user).toContain(
-      'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n(modified)\n(a lock file: 400 lines changed, not shown)',
+      [
+        'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml',
+        '(modified)',
+        '(a lock file: 400 lines changed; its packages, as Talos read them at base and head:)',
+        'changed a 1.0.0 → 2.0.0 (required by b 1.0.0)',
+      ].join('\n'),
+    );
+    expect(buildPrompt({ ...INPUT, lockfiles: [] }).user).toContain(
+      '(a lock file: 400 lines changed; Talos did not read its packages)',
     );
     expect(user).toContain(
       'diff --git a/logo.png b/logo.png\n(modified)\n(GitHub shows no diff: binary, or too large)',
@@ -139,7 +151,7 @@ describe('buildPrompt', () => {
   });
 
   it.each(['thea-svp[bot]', 'dependabot[bot]'])(
-    'tells the reviewer that a hidden lock file alone is no finding, on a PR by %s',
+    'tells the reviewer that a summarised lock file alone is no finding, on a PR by %s',
     async (author) => {
       const { system, user } = buildPrompt({
         ...INPUT,
@@ -149,8 +161,10 @@ describe('buildPrompt', () => {
         rubric: await readFile(new URL('../../assets/prompts/review.md', import.meta.url), 'utf8'),
       });
       const rules = system.slice(0, system.indexOf('## ENGINEERING.md')).replaceAll(/\s+/g, ' ');
-      expect(user).toContain('(a lock file: 6 lines changed, not shown)');
-      expect(rules).toContain('it is counted, not shown, and that alone is not a finding.');
+      expect(user).toContain('(a lock file: 6 lines changed; its packages, as Talos read them');
+      expect(rules).toContain(
+        'in place of its diff you see the packages it added, removed and changed, each with the packages requiring it, or a line naming it as not read, and that alone is not a finding.',
+      );
       expect(rules).toContain(
         "The version a lock file resolves is confirmed by the gate's dependency checks and the owner's guard-list review",
       );
@@ -265,6 +279,21 @@ describe('oversize', () => {
 });
 
 describe('lock files', () => {
+  it('caps their packages like the diff, all lock files together, at whole lines', () => {
+    const line = `added ${'x'.repeat(93)}`;
+    const text = Array.from({ length: (LIMITS.diff * 0.75) / 100 }, () => line).join('\n');
+    const note = `(cut: the reviewer reads at most ${LIMITS.diff} characters of lock file packages)`;
+    const { user } = buildPrompt({
+      ...INPUT,
+      files: ['a/yarn.lock', 'b/yarn.lock', 'c/yarn.lock'].map((path) => file(path)),
+      lockfiles: ['a/yarn.lock', 'b/yarn.lock', 'c/yarn.lock'].map((path) => ({ path, text })),
+    });
+    const shown = user.split('\n').filter((l) => l === line).length;
+    expect(shown).toBe(LIMITS.diff / 100);
+    expect(user).toContain(`${line}\n${note}\ndiff --git a/c/yarn.lock b/c/yarn.lock`);
+    expect(user).toContain(`its packages, as Talos read them at base and head:)\n${note}\n`);
+  });
+
   it('knows them by name, in any folder', () => {
     expect(isLockfile('apps/web/package-lock.json')).toBe(true);
     expect(isLockfile('Cargo.lock')).toBe(true);
