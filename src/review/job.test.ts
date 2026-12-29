@@ -988,6 +988,40 @@ describe('talos/lockfiles', () => {
     );
   });
 
+  it('still decides talos/review when talos/lockfiles cannot be published', async () => {
+    const fake = withLockfile();
+    fake.before = (call) => {
+      const body = call.body;
+      const named = typeof body === 'object' && body !== null && 'name' in body;
+      if (named && body.name === 'talos/lockfiles') throw new TypeError('fetch failed');
+    };
+    const model = fakeModel(APPROVE);
+    const outcomes = await reviewJobWith(jobContext(fake), deps(model));
+    expect(outcomes[0]).toEqual({
+      job: 'lockfiles',
+      result: 'failed',
+      detail: 'talos/lockfiles not published: TypeError while reading the PR',
+    });
+    expect(outcomes.at(-1)).toMatchObject({ job: 'review', result: 'done' });
+    expect(lastCheck(fake)).toMatchObject({ name: 'talos/review', head_sha: HEAD });
+    expect(model.prompts[0]?.user).toContain('added b 1.0.0 (required by a 2.0.0)');
+  });
+
+  it('shows the reviewer an unread lock file as such when reading lock files fails', async () => {
+    const fake = withLockfile();
+    fake.before = (call) => {
+      if (call.path.startsWith('repos/o/r/contents/pnpm-lock.yaml')) throw new TypeError('timeout');
+    };
+    const model = fakeModel(APPROVE);
+    const outcomes = await reviewJobWith(jobContext(fake), deps(model));
+    expect(outcomes[0]).toMatchObject({ job: 'lockfiles', result: 'failed' });
+    expect(lockRuns(fake)).toEqual([]);
+    expect(model.prompts[0]?.user).toContain(
+      '(a lock file: 13 lines changed; Talos did not read its packages)',
+    );
+    expect(lastCheck(fake)).toMatchObject({ name: 'talos/review', head_sha: HEAD });
+  });
+
   it('publishes once per head', async () => {
     const fake = withLockfile();
     await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
