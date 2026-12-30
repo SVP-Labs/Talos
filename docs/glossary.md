@@ -272,7 +272,8 @@ or `debt/other` issue and touches only the files that issue names, nothing guard
 **Guard list**
 The paths no PR may touch without the owner: `.github/**`, `CODEOWNERS`, `talos.yml`, extension
 files, manifests and lockfiles, Dockerfiles, runtime version files, `DECISIONS.md`, briefs, the
-glossary and `CLAUDE.md` (C16).
+glossary and `CLAUDE.md` (C16). One exception: a Dependabot patch or minor bump touching only
+lockfiles Talos parses and their manifests lands with the reviewer's approval alone.
 
 **Protected path**
 A path a project lists under `protected` in `talos.yml`. A card's approval never counts on a PR

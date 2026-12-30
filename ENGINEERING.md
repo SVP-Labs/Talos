@@ -347,7 +347,9 @@ the extension files and architecture rules in the tools' own syntax, never here.
   same one the neutral `talos/lockfiles` check run carries, never its raw diff: the packages
   added, removed and changed, each with the packages requiring it, or the lock file named as
   not read. Whoever wrote the PR, that alone is not a finding: the version a lock file resolves
-  is confirmed by the gate's dependency checks and the owner's guard-list review.
+  is confirmed by the gate's dependency checks and the owner's guard-list review, or, for a
+  Dependabot patch or minor bump, by the lockfile check that it moves only that bump and the
+  reviewer's approval of the head (C16).
 - **Landing:** auto-merge is armed when the PR is marked ready; nothing merges until the gate
   and `talos/review` pass. The merge queue rebases onto the latest `main`, runs the gate on
   every commit of its group, and merges in order (C14). No one merges by hand.

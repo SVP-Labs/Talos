@@ -156,8 +156,8 @@ group and merges in order.
 ## 7. `talos/review` and the owner's approval
 
 `talos/review` is a check run whose summary lists every condition, met (`[x]`) or not (`[ ]`):
-the ticket rules, the reviewer, the owner, and the debt-and-chore conditions. Its state says who
-acts next:
+the ticket rules, the reviewer, the owner, the debt-and-chore conditions and the Dependabot
+conditions. Its state says who acts next:
 
 ```text
 success       it lands with the queue
