@@ -287,7 +287,7 @@ with any next step, adoption stops before committing. It writes:
   ignores to `licences`, and a `.gitleaks.toml`'s own rules to `.gitleaks.project.toml`;
 - each language's setup: the dev tools at Talos's versions; LF line endings in `.gitattributes`
   for TypeScript and Lua, and `.lua/` in `.gitignore`; pnpm's supply-chain guards in
-  `pnpm-workspace.yaml`, with the patch Stryker's Vitest runner needs where a component pins it;
+  `pnpm-workspace.yaml`, without the Stryker Vitest runner 10.0.0 patch earlier releases wrote;
   `[tool.uv] exclude-newer` of a day; Composer's plugins, PHP 8.4 or later and no
   `phpstan/extension-installer`; Rust's lint levels in the manifests' lint tables, and
   `rust-toolchain.toml` with the components the checks use, pinned to Talos's release unless the
@@ -297,8 +297,9 @@ with any next step, adoption stops before committing. It writes:
   hook manager the project uses (pre-commit, lefthook, husky, simple-git-hooks, overcommit) is
   never replaced: a next step asks it to run the hook.
 
-It deletes what Scaffold left, the files that would shadow a TypeScript base, and the
-`osv-scanner.toml` files whose entries it moved into `talos.yml`. It never rewrites a project's
+It deletes what Scaffold left, the files that would shadow a TypeScript base, the
+`osv-scanner.toml` files whose entries it moved into `talos.yml`, and the runner patch earlier
+releases wrote beside `pnpm-workspace.yaml`. It never rewrites a project's
 `tsconfig.json`: one that doesn't extend the generated base is a next step. It refuses a ticket
 prefix another repository of the organisation uses, read from each one's `talos.yml` (or
 Scaffold's `project.yml`), whenever its token can list them; `prefixChecked` says whether it
