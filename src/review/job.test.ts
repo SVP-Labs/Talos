@@ -1130,7 +1130,32 @@ describe('reviewJob on a Dependabot bump', () => {
       result: 'done',
       detail: `talos/review pass on #${PR}`,
     });
-    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
+    const check = lastCheck(fake);
+    expect(check).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
+    const { title, summary } = output(check);
+    expect(title).toBe('Passes as a Dependabot patch or minor bump, without the owner');
+    expect(summary.split('\n').slice(-11)).toEqual([
+      'Without the owner, a Dependabot patch or minor bump lands when all of these hold:',
+      '',
+      '- [x] opened by dependabot[bot]',
+      "- [x] every commit is Dependabot's, with a verified signature",
+      '- [x] touches only lock files Talos reads and their manifests',
+      '- [x] Talos read every lock file it changes',
+      '- [x] its lock files move only patch or minor versions, and what those require',
+      '- [x] the reviewer approved the head',
+      '- [x] touches no protected path',
+      '- [x] not the Talos repository',
+      '- [x] the repository is on a channel',
+    ]);
+    expect(summary).toContain('- [ ] closes 0 issues; debt and chore work closes exactly one');
+  });
+
+  it('lists the Dependabot conditions unmet on any other PR', async () => {
+    const fake = debtScenario();
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    const { summary } = output(lastCheck(fake));
+    expect(summary).toContain('- [ ] opened by thea-svp[bot], not Dependabot');
+    expect(summary).toContain('- [ ] touches other files: src/a/util.ts, src/a/util.test.ts');
   });
 
   const waits = async (fake: FakePrGitHub): Promise<void> => {
@@ -1139,8 +1164,14 @@ describe('reviewJob on a Dependabot bump', () => {
     expect(lastCheck(fake)).not.toHaveProperty('conclusion');
   };
 
-  it('waits for the owner on a major bump', async () => {
-    await waits(bumpScenario('2.0.0'));
+  it('waits for the owner on a major bump, saying which condition is unmet', async () => {
+    const fake = bumpScenario('2.0.0');
+    await waits(fake);
+    const { title, summary } = output(lastCheck(fake));
+    expect(title).toBe("Waits for the owner's approval");
+    expect(summary).toContain(
+      '- [ ] moves more than a patch or minor bump: a 1.2.3 → 2.0.0 is not a patch or minor move',
+    );
   });
 
   it('waits for the owner on a minor bump below 1.0.0', async () => {
