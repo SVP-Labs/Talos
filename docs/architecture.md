@@ -36,7 +36,7 @@ src/
   central/            channels, runtime sweep, drift, privacy self-test
   testing/            helpers for tests; never built into dist
 assets/               what Talos writes into repositories: the caller, the pre-push hook
-                      (hooks/pre-push), forms, labels, rulesets, the CLAUDE.md block, patches
+                      (hooks/pre-push), forms, labels, rulesets, the CLAUDE.md block
 bootstrap/            find-pin.sh, launch.ts and php.sh, which workflows run before Talos is
                       installed
 docs/contracts/       the JSON schemas of talos.verdict/1, talos.status/1, talos.claim/1,
