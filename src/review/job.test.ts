@@ -1052,6 +1052,101 @@ describe('talos/lockfiles', () => {
   });
 });
 
+describe('reviewJob on a Dependabot bump', () => {
+  const DEPENDABOT = 'dependabot[bot]';
+  const lock = (...specs: string[]): string =>
+    [
+      "lockfileVersion: '9.0'",
+      'packages:',
+      ...specs.map((spec) => `  ${spec}:\n    resolution: {integrity: x}`),
+    ].join('\n');
+  const MANIFEST_PATCH =
+    '@@ -2,3 +2,3 @@\n   "dependencies": {\n-    "a": "1.2.3"\n+    "a": "1.2.4"\n   }';
+
+  /** A Dependabot PR bumping `a` from 1.2.3 to `to` in package.json and pnpm-lock.yaml. */
+  function bumpScenario(to = '1.2.4'): FakePrGitHub {
+    const fake = debtScenario();
+    const pull = fake.pulls.get(PR);
+    if (pull !== undefined) {
+      pull.user = app(DEPENDABOT);
+      pull.title = `Bump a from 1.2.3 to ${to}`;
+      pull.body = `Bumps a from 1.2.3 to ${to}.`;
+      pull.head = { sha: HEAD, ref: `dependabot/npm_and_yarn/a-${to}` };
+    }
+    fake.files.set(PR, [
+      {
+        filename: 'package.json',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        changes: 2,
+        patch: MANIFEST_PATCH,
+      },
+      { filename: 'pnpm-lock.yaml', status: 'modified', additions: 2, deletions: 2, changes: 4 },
+    ]);
+    fake.commits.set(PR, [
+      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: person('web-flow') },
+    ]);
+    fake.closing.set(PR, []);
+    fake.contents.set(`${BASE}:pnpm-lock.yaml`, lock('a@1.2.3'));
+    fake.contents.set(`${HEAD}:pnpm-lock.yaml`, lock(`a@${to}`));
+    return fake;
+  }
+
+  const queue = {
+    event: 'merge_group',
+    payload: {
+      action: 'checks_requested',
+      merge_group: {
+        head_sha: GROUP_SHA,
+        head_ref: `refs/heads/gh-readonly-queue/main/pr-${PR}-${BASE}`,
+        base_sha: BASE,
+      },
+    },
+  };
+
+  const approvedHead = {
+    user: app(REVIEWER),
+    state: 'APPROVED',
+    commit_id: HEAD,
+    submitted_at: '2026-10-23T11:00:00Z',
+    body: 'talos-review/1 verdict=APPROVE round=1 findings=0\n\nok',
+  };
+
+  it('passes a bump whose commits name Dependabot as their committer too', async () => {
+    const fake = bumpScenario();
+    fake.commits.set(PR, [
+      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: app(DEPENDABOT) },
+    ]);
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
+  });
+
+  it('passes a patch bump the reviewer approved, without the owner', async () => {
+    const fake = bumpScenario();
+    const outcomes = await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    expect(outcomes.at(-1)).toEqual({
+      job: 'review',
+      result: 'done',
+      detail: `talos/review pass on #${PR}`,
+    });
+    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
+  });
+
+  it('passes in the merge queue, reading the lock files again without publishing them', async () => {
+    const fake = bumpScenario();
+    fake.reviews.set(PR, [approvedHead]);
+    const outcomes = await reviewJobWith(jobContext(fake, queue), deps(fakeModel(APPROVE)));
+    expect(outcomes).toEqual([
+      { job: 'review', result: 'done', detail: `talos/review pass on #${PR} in the merge queue` },
+    ]);
+    expect(lastCheck(fake)).toMatchObject({ head_sha: GROUP_SHA, conclusion: 'success' });
+    expect(fake.calls.some((c) => c.path.includes('/compare/'))).toBe(true);
+    const runs = fake.bodies('POST', 'repos/o/r/check-runs').map((run) => run.name);
+    expect(runs).not.toContain('talos/lockfiles');
+  });
+});
+
 describe('reviewJob on a merge group', () => {
   const groupPayload = (action = 'checks_requested') => ({
     action,

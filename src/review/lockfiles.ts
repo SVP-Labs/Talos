@@ -110,6 +110,99 @@ export function diffPackages(base: readonly Locked[], head: readonly Locked[]): 
   };
 }
 
+const versions = (list: readonly string[]): string => list.join(', ');
+
+/** A version's numbers, and the release line a patch or minor move stays on. */
+type Release = { readonly numbers: readonly number[]; readonly line: string };
+
+const RELEASE = /^v?(\d+(?:\.\d+)*)/;
+
+/** Below 1.0.0 a minor move may break, so the line is the minor there. */
+function releaseOf(version: string): Release | undefined {
+  const digits = RELEASE.exec(version)?.[1];
+  if (digits === undefined) return undefined;
+  const numbers = digits.split('.').map(Number);
+  const [major = 0, minor = 0] = numbers;
+  return { numbers, line: major === 0 ? `0.${minor}` : String(major) };
+}
+
+function notLower(to: readonly number[], from: readonly number[]): boolean {
+  for (let index = 0; index < Math.max(to.length, from.length); index += 1) {
+    const [a = 0, b = 0] = [to[index], from[index]];
+    if (a !== b) return a > b;
+  }
+  return true;
+}
+
+/** Each version added replaces a version on its release line that is not newer than it. */
+function isPatchOrMinor(move: Moved): boolean {
+  return move.to.every((version) => {
+    const to = releaseOf(version);
+    if (to === undefined) return false;
+    return move.from.some((old) => {
+      const from = releaseOf(old);
+      return from?.line === to.line && notLower(to.numbers, from.numbers);
+    });
+  });
+}
+
+/**
+ * The packages added that a bump requires at head, directly or through another one added: the
+ * packages changed in place by a patch or minor move are the bumps.
+ */
+function pulledIn(packages: Packages): Set<string> {
+  const at = new Set(
+    packages.changed.filter(isPatchOrMinor).flatMap((p) => p.to.map((v) => `${p.name} ${v}`)),
+  );
+  const pulled = new Set<string>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const added of packages.added) {
+      if (pulled.has(added.name) || !added.requiredBy.some((entry) => at.has(entry))) continue;
+      pulled.add(added.name);
+      for (const version of added.to) at.add(`${added.name} ${version}`);
+      grew = true;
+    }
+  }
+  return pulled;
+}
+
+/** What a dependency bump's lock files show, for landing it without the owner. */
+export type BumpCheck = {
+  /** The lock files Talos read, and those it named as not read. */
+  readonly read: number;
+  readonly notRead: readonly string[];
+  /** How many packages moved by a patch or minor version. */
+  readonly bumped: number;
+  /** Every other move, one short phrase each. */
+  readonly beyond: readonly string[];
+};
+
+function beyondIn(packages: Packages): string[] {
+  const pulled = pulledIn(packages);
+  return [
+    ...packages.changed
+      .filter((p) => !isPatchOrMinor(p))
+      .map((p) => `${p.name} ${versions(p.from)} → ${versions(p.to)} is not a patch or minor move`),
+    ...packages.added
+      .filter((p) => !pulled.has(p.name))
+      .map((p) => `${p.name} ${versions(p.to)} is added and no bump requires it`),
+    ...packages.removed.map((p) => `${p.name} ${versions(p.from)} is removed`),
+  ];
+}
+
+/** Reads the lock file results of a dependency bump. */
+export function bumpCheck(diffs: readonly LockfileDiff[]): BumpCheck {
+  const read = diffs.flatMap((diff) => ('packages' in diff ? [diff.packages] : []));
+  return {
+    read: read.length,
+    notRead: diffs.flatMap((diff) => ('notRead' in diff ? [diff.path] : [])),
+    bumped: read.reduce((sum, p) => sum + p.changed.filter(isPatchOrMinor).length, 0),
+    beyond: read.flatMap(beyondIn),
+  };
+}
+
 /** Why a lock file was not read, in words safe to publish: never its content. */
 class NotRead extends Error {
   override readonly name = 'NotRead';
@@ -224,8 +317,6 @@ export async function lockfileDiffs(
   );
   return [...diffs, ...beyond];
 }
-
-const versions = (list: readonly string[]): string => list.join(', ');
 
 function requiredBy(moved: Moved): string {
   const { requiredBy: all } = moved;

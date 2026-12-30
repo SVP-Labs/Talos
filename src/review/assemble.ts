@@ -1,14 +1,15 @@
 import { ownerApproval } from './approval.js';
-import type { DecisionInput, UnattendedFacts } from './conditions.js';
+import type { DecisionInput, DependabotFacts, UnattendedFacts } from './conditions.js';
 import { lastMove } from './github.js';
-import { guardedPaths, protectedPaths } from './guard.js';
+import { guardedPaths, isBumpFile, protectedPaths } from './guard.js';
 import { testIntegrity } from './integrity.js';
+import { bumpCheck, type LockfileDiff } from './lockfiles.js';
 import { reviewerState, type ReviewerRun, waitsForPerson } from './reviewer.js';
 import { pullRules } from './rules.js';
 import { labelSetter, outsideScope, touchedPaths, typeOf } from './scope.js';
 import type { ClosingIssue, IssueEvent, Pull, PullCommit, PullFile, Review } from './types.js';
 import type { TalosConfig } from '../config/schema.js';
-import type { Identities } from '../github/identities.js';
+import { DEPENDABOT, type Identities, sameLogin } from '../github/identities.js';
 import type { Issue } from '../ticket/schemas.js';
 
 /** Everything `talos/review` reads about one pull request, as read from GitHub. */
@@ -87,8 +88,37 @@ function unattendedFacts(
   };
 }
 
-/** The decision's input: every condition's facts, from what was read and this run's review. */
-export function decisionInput(facts: ReviewFacts, run: ReviewerRun | undefined): DecisionInput {
+/**
+ * The committer GitHub records on the commits it signs for Dependabot. A person's commit still
+ * fails: its author is the person, or its signature doesn't verify.
+ */
+const WEB_FLOW = 'web-flow';
+
+function dependabotFacts(
+  facts: ReviewFacts,
+  touched: readonly string[],
+  lockfiles: readonly LockfileDiff[],
+): DependabotFacts {
+  const bot = (login: string | undefined) => sameLogin(login, DEPENDABOT);
+  const committer = (login: string | undefined) => bot(login) || sameLogin(login, WEB_FLOW);
+  const signed = facts.commits.filter((c) => c.verified && bot(c.author) && committer(c.committer));
+  return {
+    author: facts.pull.author,
+    commits: { total: facts.pull.commits, dependabot: signed.length },
+    others: touched.filter((path) => !isBumpFile(path)),
+    lockfiles: bumpCheck(lockfiles),
+  };
+}
+
+/**
+ * The decision's input: every condition's facts, from what was read, this run's review and what
+ * the PR moved in its lock files.
+ */
+export function decisionInput(
+  facts: ReviewFacts,
+  run: ReviewerRun | undefined,
+  lockfiles: readonly LockfileDiff[],
+): DecisionInput {
   const { pull, who } = facts;
   const touched = touchedPaths(facts.files);
   const hit = protectedPaths(touched, facts.config.protected);
@@ -122,5 +152,6 @@ export function decisionInput(facts: ReviewFacts, run: ReviewerRun | undefined):
       theaCounts: hit.length === 0 && !isTalosRepo(facts.repo, who) && facts.onChannel,
     }),
     unattended: unattendedFacts(facts, touched, hit),
+    dependabot: dependabotFacts(facts, touched, lockfiles),
   };
 }

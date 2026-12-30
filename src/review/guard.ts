@@ -1,5 +1,6 @@
 import picomatch from 'picomatch';
 import { isDeclaringFile } from '../checks/runtime/declarations.js';
+import { LOCKFILE_NAMES } from '../checks/supply/lockfiles/index.js';
 import type { Pack } from '../core/pack.js';
 import { DEPTRAC_PROJECT } from '../langs/php/deptrac-config.js';
 
@@ -119,6 +120,20 @@ export function isGuarded(path: string, ctx: GuardContext): boolean {
   if (isDeclaringFile(path)) return true;
   if (ctx.extensions.some((ext) => path === ext || path.endsWith(`/${ext}`))) return true;
   return PATTERNS.some((pattern) => pattern.test(path));
+}
+
+/** The manifests that sit beside the lock files Talos reads, by file name. */
+const BUMP_MANIFESTS: ReadonlySet<string> = new Set([
+  'package.json',
+  'pyproject.toml',
+  'composer.json',
+  'Cargo.toml',
+]);
+
+/** Whether a path is a lock file Talos reads or a manifest beside one, at any depth. */
+export function isBumpFile(path: string): boolean {
+  const name = basename(path);
+  return BUMP_MANIFESTS.has(name) || LOCKFILE_NAMES.includes(name);
 }
 
 export function guardedPaths(paths: readonly string[], ctx: GuardContext): string[] {

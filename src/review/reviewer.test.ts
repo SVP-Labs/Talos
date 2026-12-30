@@ -530,6 +530,12 @@ describe('the check run', () => {
       isTalos: false,
       onChannel: true,
     },
+    dependabot: {
+      author: 'thea-svp[bot]',
+      commits: { total: 1, dependabot: 0 },
+      others: ['src/a/util.ts'],
+      lockfiles: { read: 0, notRead: [], bumped: 0, beyond: [] },
+    },
   });
 
   it('lists every condition, the debt and chore ones apart', () => {
