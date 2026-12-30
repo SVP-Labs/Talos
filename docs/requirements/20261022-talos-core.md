@@ -291,6 +291,11 @@ its account, not for bots in general. Its PRs touch manifests and lockfiles, so 
 the owner (C16). `talos adopt` writes Dependabot's `cooldown` to one day, matching C27's minimum
 release age; security updates aren't held by the cooldown, matching C27's fast lane.
 
+_Amended 2026-12-10:_ a Dependabot patch or minor bump lands without the owner once the reviewer
+approved its head and its lock files show only that bump (C16). A major, an Actions or Docker
+bump (they touch a workflow or a Dockerfile), and any bump in Talos itself or in a repository at
+`evaluate` still need the owner.
+
 **Rejected:**
 
 - the agent loop always on;
@@ -433,6 +438,30 @@ the PR's last push, or every one of these holds:
   her risk rules and her gate, as her D8 already requires);
 - the repository isn't Talos itself, whose every PR needs the owner, because a "chore" there
   could loosen a check and be promoted to every repository within a week (C17).
+
+_Amended 2026-12-10:_ a Dependabot bump is a third way through, beside the owner and debt and
+chore work, when every one of these holds:
+
+- `dependabot[bot]` opened the PR, and every commit has a verified signature with
+  `dependabot[bot]` as author and as committer either `dependabot[bot]` or `web-flow`, the
+  committer GitHub records on the commits it signs for Dependabot, so a commit by anyone else
+  stops it;
+- the diff touches only lockfiles Talos parses (C27) and the manifests beside them
+  (`package.json`, `pyproject.toml`, `composer.json`, `Cargo.toml`): never a workflow, a
+  Dockerfile or any other file;
+- Talos read every lockfile it changes, at the merge base and the head (`talos/lockfiles`, C15),
+  and they move only packages changed in place by a patch or minor version, plus packages added
+  that one of those requires at head, directly or through another one added. A major move, a
+  downgrade, a version Talos can't place, an added package nothing bumped requires and a removed
+  package all stop it; below `1.0.0` a minor move counts as major;
+- the reviewer approved the head: where agents are off there is no AI review, so the owner
+  decides;
+- it touches no `protected` path, and the repository is neither Talos itself nor at `evaluate`.
+
+In the merge queue `talos/review` reads a Dependabot PR's lockfiles again, publishing nothing, and
+fails it when it can't. The check's summary lists these conditions one line each, met or not, and
+its title says when a PR passes as a Dependabot bump. Arming auto-merge on Dependabot's PRs is
+Thea's side, since the reviewer has no `contents: write`.
 
 The auto-merge Thea armed when she marked the PR ready then takes it into the merge queue
 (C14). The

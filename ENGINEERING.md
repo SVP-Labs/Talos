@@ -125,7 +125,8 @@ loop, step by step, is [docs/agents.md](docs/agents.md).
   the change orphaned anything. Remove what is unused inside the ticket's scope; for what is
   outside it, file a `debt/dead-code` issue and link it.
 - **Dependabot** is exempt from the ticket rules, by its account alone; every other check
-  applies, and its PRs need the owner because they touch manifests (C11). The reviewer judges
+  applies. Its patch and minor bumps land without the owner once the reviewer approves them
+  (section 10); every other PR of its needs the owner (C11, C16). The reviewer judges
   its PRs as dependency bumps: only manifests and lock files change, and every manifest change
   is one the PR describes. Its cooldown is one day, and security updates skip it.
 - **Never:** commit to `main`, commit a secret, commit build output (generated bases, and the
@@ -319,7 +320,13 @@ the extension files and architecture rules in the tools' own syntax, never here.
   - the PR closes a `chore`, `debt/dead-code` or `debt/other` issue whose type a person or
     Talos's debt job set, touches only the files that issue names (for a sync chore, the
     generated copies), touches nothing on the guard list or under `protected`, test integrity
-    flagged nothing, and the repository is neither Talos itself nor at `evaluate` (C16, X2).
+    flagged nothing, and the repository is neither Talos itself nor at `evaluate` (C16, X2); or
+  - `dependabot[bot]` opened it, every commit is Dependabot's with a verified signature, it
+    touches only lockfiles Talos parses and their manifests, Talos read each lockfile and it moves
+    only patch or minor versions (below `1.0.0`, a minor counts as major) plus the packages added
+    that those require at head, the reviewer approved the head (agents off is not enough), it
+    touches nothing under `protected`, and the repository is neither Talos itself nor at
+    `evaluate` (C16). A workflow, a Dockerfile or any other file needs the owner.
 - **The guard list:** `.github/**`, `CODEOWNERS`, `talos.yml`, the extension files, manifests
   and lockfiles, Dockerfiles and runtime version files, `DECISIONS.md`, `docs/requirements/**`,
   the glossary and `CLAUDE.md`.
