@@ -191,12 +191,14 @@ reviewer's approval is enough, except while the repository is at `evaluate`, whe
 waits for the owner on GitHub (X2).
 
 **A Dependabot patch or minor bump** needs no card either: `dependabot[bot]` opened it, every
-commit is Dependabot's with a verified signature, it touches only lockfiles Talos parses and their
-manifests, `talos/lockfiles` read each one and shows only patch or minor moves (below `1.0.0`, a
+commit has `dependabot[bot]` as author and committer and a verified signature, it touches only
+lockfiles Talos parses and the manifests in a directory where it changes one, `talos/lockfiles`
+read each one and shows only patch or minor moves (below `1.0.0`, a
 minor counts as major) plus the packages added that those require at head, the reviewer approved
 the head, nothing is `protected`, and the repository is neither Talos itself nor at `evaluate`. A
-major, a lockfile not read, a workflow, a Dockerfile or any other file, or a commit by anyone else
-waits for the owner. `talos/review`'s summary lists each of these conditions, met or not (C16).
+major, a lockfile not read, a workflow, a Dockerfile, a manifest with no changed lockfile beside
+it or any other file, a commit GitHub signed as `web-flow`, or a commit by anyone else waits for
+the owner. `talos/review`'s summary lists each of these conditions, met or not (C16).
 
 ## 8. How work stands: ask, don't remember
 

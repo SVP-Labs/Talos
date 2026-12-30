@@ -130,10 +130,22 @@ const BUMP_MANIFESTS: ReadonlySet<string> = new Set([
   'Cargo.toml',
 ]);
 
-/** Whether a path is a lock file Talos reads or a manifest beside one, at any depth. */
-export function isBumpFile(path: string): boolean {
-  const name = basename(path);
-  return BUMP_MANIFESTS.has(name) || LOCKFILE_NAMES.includes(name);
+const isParsedLockfile = (path: string): boolean => LOCKFILE_NAMES.includes(basename(path));
+
+function directory(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf('/'), 0));
+}
+
+/**
+ * The paths a dependency bump touches beyond the lock files Talos reads and the manifests in a
+ * directory where it changes one of those lock files. A manifest elsewhere has no lock file whose
+ * moves Talos checks, so a range it widens there is never compared.
+ */
+export function beyondBump(paths: readonly string[]): string[] {
+  const locked = new Set(paths.filter(isParsedLockfile).map(directory));
+  const beside = (path: string) =>
+    BUMP_MANIFESTS.has(basename(path)) && locked.has(directory(path));
+  return paths.filter((path) => !isParsedLockfile(path) && !beside(path));
 }
 
 export function guardedPaths(paths: readonly string[], ctx: GuardContext): string[] {

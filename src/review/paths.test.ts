@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultOwners } from './codeowners.js';
-import { extensionFiles, guardedPaths, isBumpFile, isGuarded, protectedPaths } from './guard.js';
+import { beyondBump, extensionFiles, guardedPaths, isGuarded, protectedPaths } from './guard.js';
 import { labelSetter, outsideScope, touchedPaths, typeOf } from './scope.js';
 import { isTestOf, isTestPath } from './testfiles.js';
 import type { IssueEvent, PullFile } from './types.js';
@@ -148,22 +148,42 @@ describe('the guard list', () => {
 
 describe('the files a Dependabot bump may touch', () => {
   it.each([
-    'package.json',
-    'apps/web/package.json',
     'pnpm-lock.yaml',
     'package-lock.json',
     'npm-shrinkwrap.json',
     'yarn.lock',
-    'pyproject.toml',
     'services/api/uv.lock',
     'poetry.lock',
-    'composer.json',
     'composer.lock',
-    'Cargo.toml',
     'crates/core/Cargo.lock',
-  ])('takes %s, a lock file Talos reads or its manifest', (path) => {
-    expect(isBumpFile(path)).toBe(true);
+  ])('takes %s, a lock file Talos reads', (path) => {
+    expect(beyondBump([path])).toEqual([]);
   });
+
+  it.each([
+    ['package.json', 'pnpm-lock.yaml'],
+    ['apps/web/package.json', 'apps/web/package-lock.json'],
+    ['pyproject.toml', 'uv.lock'],
+    ['services/api/pyproject.toml', 'services/api/poetry.lock'],
+    ['composer.json', 'composer.lock'],
+    ['crates/core/Cargo.toml', 'crates/core/Cargo.lock'],
+  ])('takes %s beside its changed lock file %s', (manifest, lockfile) => {
+    expect(beyondBump([manifest, lockfile])).toEqual([]);
+  });
+
+  it('leaves a manifest with no changed lock file Talos reads in its directory to the owner', () => {
+    expect(beyondBump(['package.json'])).toEqual(['package.json']);
+    expect(beyondBump(['apps/web/package.json', 'pnpm-lock.yaml'])).toEqual([
+      'apps/web/package.json',
+    ]);
+    expect(beyondBump(['Cargo.toml', 'crates/core/Cargo.lock'])).toEqual(['Cargo.toml']);
+  });
+
+  it('leaves the directory of a grouped update that misses its lock file to the owner', () => {
+    const grouped = ['package.json', 'pnpm-lock.yaml', 'tools/package.json'];
+    expect(beyondBump(grouped)).toEqual(['tools/package.json']);
+  });
+
   it.each([
     '.github/workflows/ci.yml',
     '.github/dependabot.yml',
@@ -174,8 +194,8 @@ describe('the files a Dependabot bump may touch', () => {
     'Gemfile.lock',
     'go.sum',
     'src/package.json.ts',
-  ])('leaves %s to the owner', (path) => {
-    expect(isBumpFile(path)).toBe(false);
+  ])('leaves %s to the owner, even beside a lock file', (path) => {
+    expect(beyondBump([path, 'pnpm-lock.yaml'])).toEqual([path]);
   });
 });
 

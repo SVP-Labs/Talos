@@ -1085,7 +1085,7 @@ describe('reviewJob on a Dependabot bump', () => {
       { filename: 'pnpm-lock.yaml', status: 'modified', additions: 2, deletions: 2, changes: 4 },
     ]);
     fake.commits.set(PR, [
-      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: person('web-flow') },
+      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: app(DEPENDABOT) },
     ]);
     fake.closing.set(PR, []);
     fake.contents.set(`${BASE}:pnpm-lock.yaml`, lock('a@1.2.3'));
@@ -1113,13 +1113,35 @@ describe('reviewJob on a Dependabot bump', () => {
     body: 'talos-review/1 verdict=APPROVE round=1 findings=0\n\nok',
   };
 
-  it('passes a bump whose commits name Dependabot as their committer too', async () => {
+  it("waits for the owner on a commit made through the API in Dependabot's name", async () => {
     const fake = bumpScenario();
     fake.commits.set(PR, [
-      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: app(DEPENDABOT) },
+      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: person('web-flow') },
     ]);
     await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
-    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
+    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, status: 'in_progress' });
+    expect(output(lastCheck(fake)).summary).toContain(
+      "- [ ] 1 of 1 commits are not Dependabot's with a verified signature",
+    );
+  });
+
+  it('waits for the owner on a grouped update with a manifest beside no changed lock file', async () => {
+    const fake = bumpScenario();
+    const tools = {
+      filename: 'tools/package.json',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      patch: '@@ -2 +2 @@\n-    "b": "^1.0.0"\n+    "b": "^2.0.0"',
+    };
+    fake.files.set(PR, [...(fake.files.get(PR) ?? []), tools]);
+    fake.pulls.get(PR)!.changed_files = 3;
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, status: 'in_progress' });
+    expect(output(lastCheck(fake)).summary).toContain(
+      '- [ ] touches other files: tools/package.json',
+    );
   });
 
   it('passes a patch bump the reviewer approved, without the owner', async () => {
