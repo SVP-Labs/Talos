@@ -31,9 +31,10 @@ Besides these files, `talos adopt` gives a TypeScript component:
 - `* text=auto eol=lf` in `.gitattributes`, since the formatter writes LF and checks for it;
 - in the `pnpm-workspace.yaml` beside its pnpm lockfile, pnpm's supply-chain guards:
   `minimumReleaseAge` of at least a day, `blockExoticSubdeps` and `trustPolicy: no-downgrade`.
-  Where the component pins `@stryker-mutator/vitest-runner`, the patch that makes the runner
-  select a mutant's tests under Vitest 5 (`assets/patches/`), registered there, and a next step
-  to refresh the lockfile;
+  The Stryker Vitest runner Talos pins selects a mutant's tests under Vitest 5 itself, so the
+  patch for its 10.0.0 that earlier releases registered there goes, with
+  `patches/@stryker-mutator__vitest-runner@10.0.0.patch` and a next step to refresh the
+  lockfile, since pnpm refuses to install with a patch nothing installed matches;
 - a next step for each `tsconfig.json` that doesn't extend `tsconfig.talos.json`, directly or
   through the files it extends; adoption writes `tsconfig.json` only where there is none.
 
