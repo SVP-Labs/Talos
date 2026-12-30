@@ -12,7 +12,6 @@ type Why =
   | 'dev-dependencies'
   | 'migration'
   | 'supply-chain'
-  | 'patch'
   | 'line-endings'
   | 'ignore'
   | 'lints'

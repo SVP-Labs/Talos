@@ -1,3 +1,4 @@
+import { COMMON_HTML, CURRENCY, EntityDecoder } from '@nodable/entities';
 import { XMLParser } from 'fast-xml-parser';
 import { EngineError } from '../core/check.js';
 
@@ -5,6 +6,18 @@ import { EngineError } from '../core/check.js';
 const PROLOG = /^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)*/;
 
 const ROOT = /^<([A-Za-z_][\w.:-]*)/;
+
+/**
+ * The XML and common HTML named entities and every numeric character reference, decoded within
+ * the parser's own expansion limits.
+ */
+function entities(): EntityDecoder {
+  return new EntityDecoder({
+    namedEntities: { ...COMMON_HTML, ...CURRENCY },
+    numericAllowed: true,
+    limit: { maxExpandedLength: 100_000, applyLimitsTo: 'all' },
+  });
+}
 
 /**
  * Whether the document's root element is closed: a tool killed while writing its report leaves
@@ -31,7 +44,7 @@ export function parseXml(text: string, what: string, lists: readonly string[]): 
     attributeNamePrefix: '@_',
     parseTagValue: false,
     parseAttributeValue: false,
-    htmlEntities: true,
+    entityDecoder: entities(),
     isArray: (name) => names.has(name),
   });
   try {

@@ -36,7 +36,7 @@ describe('languageSteps', () => {
     };
     const config = parseConfig('name: X\nprefix: X\ncomponents: [{ lang: ts, root: web }]\n');
     const draft = startDraft(Object.keys(texts), (path) => texts[path]);
-    languageSteps(draft, config, [ts], { runnerPatch: undefined });
+    languageSteps(draft, config, [ts]);
     expect(draft.done().delete).toEqual([
       { path: 'web/.prettierrc', why: 'shadowed' },
       { path: 'web/knip.json', why: 'shadowed' },
@@ -47,7 +47,7 @@ describe('languageSteps', () => {
   it('ignores the Lua tree and keeps LF for StyLua', () => {
     const config = parseConfig('name: X\nprefix: X\ncomponents: [{ lang: lua }]\n');
     const draft = startDraft(['main.lua'], () => undefined);
-    languageSteps(draft, config, [], { runnerPatch: undefined });
+    languageSteps(draft, config, []);
     expect(draft.done().write.map((f) => `${f.why} ${f.path}`)).toEqual([
       'ignore .gitignore',
       'line-endings .gitattributes',
@@ -58,11 +58,11 @@ describe('languageSteps', () => {
     const pyproject = '[project]\nname = "x"\n\n[tool.mypy]\nstrict = true\n';
     const config = parseConfig('name: X\nprefix: X\ncomponents: [{ lang: py }]\n');
     const empty = startDraft(['pyproject.toml'], () => pyproject);
-    languageSteps(empty, config, [], { runnerPatch: undefined });
+    languageSteps(empty, config, []);
     expect(empty.read('pyproject.toml')).toContain('[tool.mypy]');
     const texts: Record<string, string> = { 'pyproject.toml': pyproject, 'a.py': '' };
     const draft = startDraft(Object.keys(texts), (path) => texts[path]);
-    languageSteps(draft, config, [], { runnerPatch: undefined });
+    languageSteps(draft, config, []);
     expect(draft.read('pyproject.toml')).toBe(
       '[project]\nname = "x"\n\n[tool.uv]\nexclude-newer = "1 day"\n',
     );
@@ -76,14 +76,14 @@ describe('languageSteps', () => {
       'a.py': '',
     };
     const draft = startDraft(Object.keys(texts), (path) => texts[path]);
-    const seeds = languageSteps(draft, config, [], { runnerPatch: undefined });
+    const seeds = languageSteps(draft, config, []);
     expect(seeds.size).toBe(0);
     expect(draft.done().next).toEqual([
       "in .: move pyproject.toml's tool settings by hand: its [tool.ruff] extends another file",
       'in .: uv lock',
     ]);
     const broken = startDraft(['pyproject.toml', 'a.py'], (path) => (path === 'a.py' ? '' : '['));
-    languageSteps(broken, config, [], { runnerPatch: undefined });
+    languageSteps(broken, config, []);
     expect(broken.done().next).toEqual([
       "in .: move pyproject.toml's tool settings by hand: pyproject.toml is not valid TOML",
       'in .: set [tool.uv] exclude-newer by hand: pyproject.toml is not valid TOML',

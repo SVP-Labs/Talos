@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "knip": "6.43.0",
+    "knip": "6.58.0",
     "typescript": "6.0.3",
     "@types/node": "22.20.5"
   }

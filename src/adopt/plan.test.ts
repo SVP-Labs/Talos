@@ -41,7 +41,6 @@ const ASSETS: AdoptAssets = {
     },
   },
   claudeKit: '# {{name}}\n\nBranches are `{{prefix}}-<N>`.\n',
-  runnerPatch: 'diff --git a/x b/x\n',
   prePush: "#!/bin/sh\n# Talos's pre-push hook, written by talos adopt, which rewrites it.\n",
 };
 
@@ -234,7 +233,6 @@ describe('adoptPlan with every pack Talos ships', () => {
         'luacheck_project.lua',
         'core/rust-toolchain.toml',
         '.gitleaks.project.toml',
-        'patches/@stryker-mutator__vitest-runner@10.0.0.patch',
         '.gitignore',
         '.gitattributes',
       ]),
@@ -285,7 +283,7 @@ describe('adoptPlan with every pack Talos ships', () => {
     });
     expect(JSON.parse(text('package.json'))).not.toHaveProperty('prettier');
     expect(text('.github/dependabot.yml')).toContain('- test-projects/**');
-    expect(text('pnpm-workspace.yaml')).toContain('patchedDependencies:');
+    expect(text('pnpm-workspace.yaml')).not.toContain('patchedDependencies:');
   });
 });
 

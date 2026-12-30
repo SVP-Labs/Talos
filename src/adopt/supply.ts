@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import { Document, isMap, isScalar, parseDocument } from 'yaml';
 import { isFixture } from './dependabot.js';
-import { parseManifest } from './dev-deps.js';
 import type { Draft } from './draft.js';
 import { npmLock, npmLockStep } from './tool-pins.js';
 import type { Component } from '../core/check.js';
@@ -10,14 +9,17 @@ import { repoFacts } from '../repo/facts.js';
 /**
  * pnpm's own supply-chain settings in each `pnpm-workspace.yaml` beside a pnpm lockfile (or where
  * one will be): releases at least a day old, no git or tarball dependency of a dependency, and
- * no release with less provenance than the ones before it. Also the patch that makes Stryker's
- * Vitest runner work under Vitest 5. npm and Yarn have no such settings; Talos checks their
- * lockfiles against the registry instead.
+ * no release with less provenance than the ones before it. npm and Yarn have no such settings;
+ * Talos checks their lockfiles against the registry instead.
  */
 
-const RUNNER = '@stryker-mutator/vitest-runner';
-const RUNNER_VERSION = '10.0.0';
-export const RUNNER_PATCH = `${RUNNER.replace('/', '__')}@${RUNNER_VERSION}.patch`;
+/**
+ * The patch earlier releases of Talos wrote for Stryker's Vitest runner 10.0.0, and where. The
+ * runner Talos pins selects tests under Vitest 5 itself, and pnpm refuses to install while a
+ * patch names a version nothing installs, so adoption takes both out again.
+ */
+const STALE_PATCH_KEY = '@stryker-mutator/vitest-runner@10.0.0';
+const STALE_PATCH = 'patches/@stryker-mutator__vitest-runner@10.0.0.patch';
 
 const GUARDS_NOTE = [
   ' Supply-chain guards: a release waits a day before it can be installed, no dependency of a',
@@ -25,13 +27,6 @@ const GUARDS_NOTE = [
   " ones before it stops the install. A day, not Semgrep's week: hijacked releases are mostly",
   ' pulled within hours, and a week would hold back security fixes as long.',
 ].join('\n');
-
-const PATCH_NOTE = [
-  ' Stryker\'s Vitest runner predates Vitest 5, which joins a test\'s suites with " > "; without',
-  ' this patch the runner selects no tests for a mutant, and every mutant survives.',
-].join('\n');
-
-type Wanted = { readonly patch: boolean };
 
 function addPair(doc: Document, key: string, value: unknown, note?: string): void {
   if (!isMap(doc.contents)) return;
@@ -68,16 +63,12 @@ function guard(doc: Document): boolean {
   return Object.values(wrong).some(Boolean);
 }
 
-function patch(doc: Document): boolean {
-  const key = `${RUNNER}@${RUNNER_VERSION}`;
-  const value = `patches/${RUNNER_PATCH}`;
+/** Takes out the stale runner patch's entry, and the key when nothing else is patched. */
+function retire(doc: Document): boolean {
   const patched = doc.get('patchedDependencies', true);
-  if (patched === undefined) {
-    addPair(doc, 'patchedDependencies', doc.createNode({ [key]: value }), PATCH_NOTE);
-    return true;
-  }
-  if (!isMap(patched) || patched.has(key)) return false;
-  patched.set(key, value);
+  if (!isMap(patched) || patched.get(STALE_PATCH_KEY) !== STALE_PATCH) return false;
+  patched.delete(STALE_PATCH_KEY);
+  if (patched.items.length === 0) doc.delete('patchedDependencies');
   return true;
 }
 
@@ -85,7 +76,7 @@ function patch(doc: Document): boolean {
  * The workspace file's new text, or `undefined` when it is right already or can't be read as a
  * mapping. A project's own keys and comments stay.
  */
-export function pnpmWorkspace(text: string | undefined, wanted: Wanted): string | undefined {
+export function pnpmWorkspace(text: string | undefined): string | undefined {
   const parsed = parseDocument(text ?? '');
   if (parsed.errors.length > 0) return undefined;
   const empty =
@@ -94,50 +85,39 @@ export function pnpmWorkspace(text: string | undefined, wanted: Wanted): string 
   if (empty) doc.commentBefore = parsed.commentBefore ?? parsed.comment;
   if (!isMap(doc.contents)) return undefined;
   const guarded = guard(doc);
-  const patched = wanted.patch && patch(doc);
-  return guarded || patched ? doc.toString({ lineWidth: 0, singleQuote: true }) : undefined;
+  const retired = retire(doc);
+  return guarded || retired ? doc.toString({ lineWidth: 0, singleQuote: true }) : undefined;
 }
 
-/** Whether the workspace file patches the runner with the patch Talos ships. */
-function pointsAtPatch(text: string | undefined): boolean {
+/** Whether the workspace file still patches the runner with the stale patch. */
+function pointsAtStalePatch(text: string | undefined): boolean {
   if (text === undefined) return false;
-  const doc = parseDocument(text);
-  return (
-    doc.getIn(['patchedDependencies', `${RUNNER}@${RUNNER_VERSION}`]) === `patches/${RUNNER_PATCH}`
-  );
-}
-
-function pinsRunner(draft: Draft, component: Component): boolean {
-  const manifest = parseManifest(draft.read(posix.join(component.root, 'package.json')) ?? '');
-  return ['dependencies', 'devDependencies'].some((field) => {
-    const deps = manifest?.[field];
-    return (
-      typeof deps === 'object' && deps !== null && Reflect.get(deps, RUNNER) === RUNNER_VERSION
-    );
-  });
+  return parseDocument(text).getIn(['patchedDependencies', STALE_PATCH_KEY]) === STALE_PATCH;
 }
 
 /** Where each TypeScript component's pnpm settings live: beside its pnpm lockfile, or will. */
-function pnpmDirs(draft: Draft, components: readonly Component[], exclude: readonly string[]) {
+function pnpmDirs(
+  draft: Draft,
+  components: readonly Component[],
+  exclude: readonly string[],
+): Set<string> {
   const files = repoFacts(draft.files(), exclude).files.filter((file) => !isFixture(file));
-  const dirs = new Map<string, Component[]>();
-  for (const file of files.filter((f) => posix.basename(f) === 'pnpm-lock.yaml')) {
-    dirs.set(posix.dirname(file), []);
-  }
+  const dirs = new Set(
+    files.filter((f) => posix.basename(f) === 'pnpm-lock.yaml').map((f) => posix.dirname(f)),
+  );
   for (const component of components.filter((c) => c.lang === 'ts')) {
     const lock = npmLock(component.root, files);
     if (lock !== undefined && lock.lock !== 'pnpm-lock.yaml') continue;
-    const dir = lock?.dir ?? component.root;
-    dirs.set(dir, [...(dirs.get(dir) ?? []), component]);
+    dirs.add(lock?.dir ?? component.root);
   }
   return dirs;
 }
 
-/** One workspace file's guards and patch entry, and the patch itself when it points at it. */
-function guardDir(draft: Draft, dir: string, needsPatch: boolean, runnerPatch: string): void {
+/** One workspace file's guards, without the stale runner patch, which goes from beside it too. */
+function guardDir(draft: Draft, dir: string): void {
   const path = posix.join(dir, 'pnpm-workspace.yaml');
   const text = draft.read(path);
-  const next = pnpmWorkspace(text, { patch: needsPatch });
+  const next = pnpmWorkspace(text);
   if (next === undefined) {
     if (text !== undefined && parseDocument(text).errors.length > 0) {
       draft.next(
@@ -147,23 +127,19 @@ function guardDir(draft: Draft, dir: string, needsPatch: boolean, runnerPatch: s
   } else {
     draft.write(path, next, 'supply-chain');
     // pnpm records its patches in the lockfile, so a frozen install fails until it is refreshed.
-    if (pointsAtPatch(next) && !pointsAtPatch(text)) draft.next(npmLockStep(dir, draft.files()));
+    if (pointsAtStalePatch(text)) draft.next(npmLockStep(dir, draft.files()));
   }
-  const patchPath = posix.join(dir, 'patches', RUNNER_PATCH);
-  if (pointsAtPatch(draft.read(path)) && !draft.has(patchPath)) {
-    draft.write(patchPath, runnerPatch, 'patch');
+  const patchPath = posix.join(dir, STALE_PATCH);
+  if (draft.has(patchPath) && !pointsAtStalePatch(draft.read(path))) {
+    draft.remove(patchPath, 'migrated');
   }
 }
 
-/** pnpm's guards, and the Stryker runner's patch where a component pins that runner. */
+/** pnpm's guards beside each TypeScript component's lockfile. */
 export function supplyChain(
   draft: Draft,
   components: readonly Component[],
   exclude: readonly string[],
-  runnerPatch: string | undefined,
 ): void {
-  for (const [dir, governed] of pnpmDirs(draft, components, exclude)) {
-    const needsPatch = runnerPatch !== undefined && governed.some((c) => pinsRunner(draft, c));
-    guardDir(draft, dir, needsPatch, runnerPatch ?? '');
-  }
+  for (const dir of pnpmDirs(draft, components, exclude)) guardDir(draft, dir);
 }

@@ -4,7 +4,7 @@ import { isFixture } from './dependabot.js';
 import { type Deletion, type Draft, type PlannedFile, startDraft } from './draft.js';
 import { type HookAssets, prePushHook } from './hooks.js';
 import { type KitAssets, kitFiles } from './kit.js';
-import { type LanguageAssets, languageSteps } from './languages.js';
+import { languageSteps } from './languages.js';
 import type { Seed } from './python.js';
 import { fromScaffold, scaffoldLeftovers } from './scaffold.js';
 import { securityMigration } from './security.js';
@@ -20,7 +20,7 @@ import type { PrefixUse } from '../govern/create.js';
 import { repoFacts } from '../repo/facts.js';
 
 /** What adoption copies into every repository from Talos's assets. */
-export type AdoptAssets = KitAssets & LanguageAssets & HookAssets;
+export type AdoptAssets = KitAssets & HookAssets;
 
 export type AdoptInput = ConfigInput & {
   /** A brief to add, as given: its file name and text. */
@@ -125,7 +125,7 @@ export function adoptPlan(input: AdoptInput): AdoptPlan {
   const { config, status } = settle(draft, input, seeds);
   checkPrefix(input.prefixesInUse, input.repo, config.prefix);
   kitFiles(draft, config, input.assets, scaffold);
-  for (const [path, seed] of languageSteps(draft, config, input.packs, input.assets)) {
+  for (const [path, seed] of languageSteps(draft, config, input.packs)) {
     seeds.set(path, seed);
   }
   const briefFile = brief(draft, input, config);
