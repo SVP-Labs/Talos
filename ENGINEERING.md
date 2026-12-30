@@ -321,8 +321,10 @@ the extension files and architecture rules in the tools' own syntax, never here.
     Talos's debt job set, touches only the files that issue names (for a sync chore, the
     generated copies), touches nothing on the guard list or under `protected`, test integrity
     flagged nothing, and the repository is neither Talos itself nor at `evaluate` (C16, X2); or
-  - `dependabot[bot]` opened it, every commit is Dependabot's with a verified signature, it
-    touches only lockfiles Talos parses and their manifests, Talos read each lockfile and it moves
+  - `dependabot[bot]` opened it, every commit has `dependabot[bot]` as author and committer and a
+    verified signature (a commit GitHub signed as `web-flow` waits), it touches only lockfiles
+    Talos parses and the manifests in a directory where it changes one, Talos read each lockfile
+    and it moves
     only patch or minor versions (below `1.0.0`, a minor counts as major) plus the packages added
     that those require at head, the reviewer approved the head (agents off is not enough), it
     touches nothing under `protected`, and the repository is neither Talos itself nor at

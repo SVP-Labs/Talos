@@ -406,8 +406,11 @@ added, removed and changed in place, each added or changed one with the packages
 head, read through the API at the merge base and the head, so the PR's code never runs. A lock
 file Talos can't read is named as not read, never shown as unchanged. For every PR, that alone is
 still not a finding: the version a lock file resolves is confirmed by the gate's dependency checks
-and the owner's guard-list review, or, for a Dependabot patch or minor bump, by the lockfile check
-that it moves only that bump and the reviewer's approval of the head (C16).
+and the owner's guard-list review (C16).
+
+_Amended 2026-12-10:_ for a Dependabot patch or minor bump, which lands without the owner (C16),
+the version a lock file resolves is confirmed by the gate's dependency checks, the lockfile check
+that it moves only that bump, and the reviewer's approval of the head.
 
 **Rejected:**
 
@@ -443,13 +446,15 @@ the PR's last push, or every one of these holds:
 _Amended 2026-12-10:_ a Dependabot bump is a third way through, beside the owner and debt and
 chore work, when every one of these holds:
 
-- `dependabot[bot]` opened the PR, and every commit has a verified signature with
-  `dependabot[bot]` as author and as committer either `dependabot[bot]` or `web-flow`, the
-  committer GitHub records on the commits it signs for Dependabot, so a commit by anyone else
-  stops it;
-- the diff touches only lockfiles Talos parses (C27) and the manifests beside them
-  (`package.json`, `pyproject.toml`, `composer.json`, `Cargo.toml`): never a workflow, a
-  Dockerfile or any other file;
+- `dependabot[bot]` opened the PR, and every commit GitHub lists has `dependabot[bot]` as both
+  author and committer and a signature GitHub verified. GitHub signs for a bot only on a request
+  authenticated as that bot, so this proves Dependabot made the commit. A commit GitHub signed
+  as `web-flow` proves only that it went through GitHub, whose REST API takes any author from the
+  caller, so it waits for the owner whoever it names as author;
+- the diff touches only lockfiles Talos parses (C27) and the manifests (`package.json`,
+  `pyproject.toml`, `composer.json`, `Cargo.toml`) in a directory where it changes one of those
+  lockfiles, and GitHub listed every file it changes: never a workflow, a Dockerfile, a manifest
+  with no such lockfile beside it, or any other file;
 - Talos read every lockfile it changes, at the merge base and the head (`talos/lockfiles`, C15),
   and they move only packages changed in place by a patch or minor version, plus packages added
   that one of those requires at head, directly or through another one added. A major move, a
@@ -936,8 +941,10 @@ checks the lockfile against the registry.
 The fast lane: a release younger than a day is allowed when it is the fixed version of an
 advisory that affects the version it replaces, so an urgent security fix never waits. Any
 other young release needs an entry under `supply_chain.allow` in `talos.yml`, with a reason and
-an expiry of at most seven days. Both `talos.yml` and lockfiles need the owner, except a lockfile
-in a Dependabot patch or minor bump (C16).
+an expiry of at most seven days. Both `talos.yml` and lockfiles need the owner (C16).
+
+_Amended 2026-12-10:_ except a lockfile in a Dependabot patch or minor bump, which lands with the
+reviewer's approval once the lockfile check shows only that bump (C16).
 
 **Rejected:**
 

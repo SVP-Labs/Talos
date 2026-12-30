@@ -1,7 +1,7 @@
 import { ownerApproval } from './approval.js';
 import type { DecisionInput, DependabotFacts, UnattendedFacts } from './conditions.js';
 import { lastMove } from './github.js';
-import { guardedPaths, isBumpFile, protectedPaths } from './guard.js';
+import { beyondBump, guardedPaths, protectedPaths } from './guard.js';
 import { testIntegrity } from './integrity.js';
 import { bumpCheck, type LockfileDiff } from './lockfiles.js';
 import { reviewerState, type ReviewerRun, waitsForPerson } from './reviewer.js';
@@ -88,12 +88,6 @@ function unattendedFacts(
   };
 }
 
-/**
- * The committer GitHub records on the commits it signs for Dependabot. A person's commit still
- * fails: its author is the person, or its signature doesn't verify.
- */
-const WEB_FLOW = 'web-flow';
-
 /** GitHub lists at most 3,000 of a PR's files: any it left out may be anything at all. */
 function unlisted({ pull, files }: ReviewFacts): string[] {
   const missing = pull.changedFiles - files.length;
@@ -107,12 +101,17 @@ function dependabotFacts(
   lockfiles: readonly LockfileDiff[],
 ): DependabotFacts {
   const bot = (login: string | undefined) => sameLogin(login, DEPENDABOT);
-  const committer = (login: string | undefined) => bot(login) || sameLogin(login, WEB_FLOW);
-  const signed = facts.commits.filter((c) => c.verified && bot(c.author) && committer(c.committer));
+  /*
+   * A commit counts only with Dependabot as author and committer and a signature GitHub
+   * verified: GitHub signs for a bot only on a request authenticated as that bot. A commit GitHub
+   * signs as `web-flow` proves only that it went through GitHub, and its REST API takes an author
+   * from the caller, so such a commit waits for the owner whoever it names.
+   */
+  const signed = facts.commits.filter((c) => c.verified && bot(c.author) && bot(c.committer));
   return {
     author: facts.pull.author,
     commits: { total: facts.pull.commits, dependabot: signed.length },
-    others: [...touched.filter((path) => !isBumpFile(path)), ...unlisted(facts)],
+    others: [...beyondBump(touched), ...unlisted(facts)],
     lockfiles: bumpCheck(lockfiles),
   };
 }
