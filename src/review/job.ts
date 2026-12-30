@@ -38,7 +38,7 @@ import {
   listCheckRuns,
   updateCheckRun,
 } from '../github/checks.js';
-import { type Identities, sameLogin } from '../github/identities.js';
+import { DEPENDABOT, type Identities, sameLogin } from '../github/identities.js';
 import type { JobContext, JobOutcome } from '../jobs/context.js';
 import { fileAt, getIssue } from '../ticket/github.js';
 import { isTrusted } from '../ticket/trust.js';
@@ -300,21 +300,47 @@ function secondLook(gh: GitHub, ctx: JobContext, headSha: string): SecondLook {
 
 type Lockfiles = { readonly diffs: readonly LockfileDiff[]; readonly outcomes: JobOutcome[] };
 
+const NO_LOCKFILES: Lockfiles = { diffs: [], outcomes: [] };
+
 /**
- * What each lock file the PR changes moved, published as `talos/lockfiles`. That run only informs,
- * so a failure here is reported as a job of its own and never keeps `talos/review` from being
- * decided; the reviewer then sees the lock files it could not read named as such.
+ * What each lock file the PR changes moved, published as `talos/lockfiles` on a PR. That run only
+ * informs, so a failure here is reported as a job of its own and never keeps `talos/review` from
+ * being decided; the reviewer then sees the lock files it could not read named as such, and a
+ * Dependabot bump without them waits for the owner.
  */
-async function lockfilesOf(gh: GitHub, ctx: JobContext, facts: ReviewFacts): Promise<Lockfiles> {
+async function lockfilesOf(
+  gh: GitHub,
+  ctx: JobContext,
+  facts: ReviewFacts,
+  publish: boolean,
+): Promise<Lockfiles> {
   let diffs: readonly LockfileDiff[] = [];
   try {
     diffs = await lockfileDiffs(gh, ctx.repo, facts.pull, facts.files);
-    await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
+    if (publish) {
+      await publishLockfiles(gh, ctx.repo, ctx.who.reviewer, { sha: facts.pull.headSha, diffs });
+    }
     return { diffs, outcomes: [] };
   } catch (error) {
-    const detail = `talos/lockfiles not published: ${safeDetail(error)}`;
+    const what = publish ? 'talos/lockfiles not published' : 'lock files not read';
+    const detail = `${what}: ${safeDetail(error)}`;
     return { diffs, outcomes: [{ job: 'lockfiles', result: 'failed', detail }] };
   }
+}
+
+/**
+ * On a PR every lock file is read and published. In the merge queue they are read again only for
+ * a Dependabot PR, whose landing without the owner depends on them, and published nowhere.
+ */
+function lockfilesFor(
+  gh: GitHub,
+  ctx: JobContext,
+  target: Target,
+  facts: ReviewFacts,
+): Promise<Lockfiles> {
+  if (target.group === undefined) return lockfilesOf(gh, ctx, facts, true);
+  if (sameLogin(facts.pull.author, DEPENDABOT)) return lockfilesOf(gh, ctx, facts, false);
+  return Promise.resolve(NO_LOCKFILES);
 }
 
 async function decideAndPublish(
@@ -327,8 +353,7 @@ async function decideAndPublish(
   if (facts.pull.state !== 'open') {
     return [{ job: 'review', result: 'skipped', detail: 'the PR is closed' }];
   }
-  const lockfiles: Lockfiles =
-    target.group === undefined ? await lockfilesOf(gh, ctx, facts) : { diffs: [], outcomes: [] };
+  const lockfiles = await lockfilesFor(gh, ctx, target, facts);
   const run: ReviewerRun | undefined =
     target.group === undefined
       ? await runReviewer(
@@ -338,7 +363,7 @@ async function decideAndPublish(
           secondLook(gh, ctx, facts.pull.headSha),
         )
       : undefined;
-  const decision = decide(decisionInput(facts, run));
+  const decision = decide(decisionInput(facts, run, lockfiles.diffs));
   const state: DecisionState =
     target.group !== undefined && decision.state === 'wait' ? 'fail' : decision.state;
   const headSha = target.group?.headSha ?? facts.pull.headSha;
@@ -398,8 +423,8 @@ export function defaultReviewDeps(env: Readonly<Record<string, string | undefine
 
 /**
  * `talos/review` for the event in `ctx`: the reviewer's AI review where agents are on, the
- * owner's approval or the debt-and-chore conditions, published as a check run on the PR's head
- * or the merge group's head.
+ * owner's approval, the debt-and-chore conditions or the Dependabot ones, published as a check
+ * run on the PR's head or the merge group's head.
  */
 export function reviewJob(ctx: JobContext): Promise<JobOutcome[]> {
   return reviewJobWith(ctx, defaultReviewDeps(ctx.env));

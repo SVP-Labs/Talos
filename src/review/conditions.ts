@@ -1,11 +1,14 @@
 import type { OwnerApproval } from './approval.js';
+import type { BumpCheck } from './lockfiles.js';
 import type { Condition } from './rules.js';
 import { isUnattended, type LabelSetter } from './scope.js';
+import { DEPENDABOT, sameLogin } from '../github/identities.js';
 
 /**
  * `talos/review`'s decision. It passes only when the PR keeps the ticket and history rules, the
  * reviewer approved the head (where agents are on), and either the owner approved after the last
- * push or every debt-and-chore condition holds. Pure: every fact arrives already read.
+ * push, every debt-and-chore condition holds, or every Dependabot condition does. Pure: every fact
+ * arrives already read.
  */
 
 /** Where the reviewer's AI review stands on the head. */
@@ -35,11 +38,22 @@ export type UnattendedFacts = {
   readonly onChannel: boolean;
 };
 
+/** What the Dependabot conditions read about the PR, beside the repository facts above. */
+export type DependabotFacts = {
+  readonly author: string | undefined;
+  /** The commits GitHub counts, and those Dependabot authored with a verified signature. */
+  readonly commits: { readonly total: number; readonly dependabot: number };
+  /** Touched paths that are neither a lock file Talos reads nor a manifest beside one. */
+  readonly others: readonly string[];
+  readonly lockfiles: BumpCheck;
+};
+
 export type DecisionInput = {
   readonly rules: readonly Condition[];
   readonly reviewer: ReviewerState;
   readonly owner: OwnerApproval;
   readonly unattended: UnattendedFacts;
+  readonly dependabot: DependabotFacts;
 };
 
 /** `pass` lands; `wait` waits on a person; `fail` needs a change to the PR. */
@@ -52,6 +66,7 @@ export type Decision = {
   readonly reviewer: Condition;
   readonly owner: Condition;
   readonly unattended: readonly Condition[];
+  readonly dependabot: readonly Condition[];
 };
 
 export function listed(paths: readonly string[]): string {
@@ -134,6 +149,13 @@ export function unattendedConditions(facts: UnattendedFacts): Condition[] {
     facts.integrity.flagged
       ? { met: false, line: `test integrity: ${facts.integrity.reasons.join('; ')}` }
       : { met: true, line: 'test integrity: nothing flagged' },
+    ...repositoryConditions(facts),
+  ];
+}
+
+/** The protected paths, Talos itself and `evaluate`: every way without the owner stops there. */
+function repositoryConditions(facts: UnattendedFacts): Condition[] {
+  return [
     pathCondition(facts.protectedPaths, 'touches no protected path', 'touches protected paths'),
     facts.isTalos
       ? { met: false, line: 'the Talos repository: every PR needs the owner' }
@@ -141,6 +163,66 @@ export function unattendedConditions(facts: UnattendedFacts): Condition[] {
     facts.onChannel
       ? { met: true, line: 'the repository is on a channel' }
       : { met: false, line: 'the repository is at evaluate: every PR needs the owner' },
+  ];
+}
+
+function commitsCondition({ total, dependabot }: DependabotFacts['commits']): Condition {
+  if (total > 0 && dependabot === total) {
+    return { met: true, line: "every commit is Dependabot's, with a verified signature" };
+  }
+  const others = total - dependabot;
+  return {
+    met: false,
+    line: `${others} of ${total} commits are not Dependabot's with a verified signature`,
+  };
+}
+
+function lockfilesRead({ read, notRead }: BumpCheck): Condition {
+  if (notRead.length > 0) return { met: false, line: `lock files not read: ${listed(notRead)}` };
+  return read === 0
+    ? { met: false, line: 'changes no lock file Talos reads' }
+    : { met: true, line: 'Talos read every lock file it changes' };
+}
+
+function movesCondition({ bumped, beyond }: BumpCheck): Condition {
+  if (beyond.length > 0) {
+    return { met: false, line: `moves more than a patch or minor bump: ${listed(beyond)}` };
+  }
+  return bumped === 0
+    ? { met: false, line: 'its lock files bump no package' }
+    : {
+        met: true,
+        line: 'its lock files move only patch or minor versions, and what those require',
+      };
+}
+
+function approvedCondition(reviewer: ReviewerState): Condition {
+  if (reviewer.kind === 'approved') return { met: true, line: 'the reviewer approved the head' };
+  return reviewer.kind === 'off'
+    ? { met: false, line: 'agents are off here: no review by the reviewer approved the head' }
+    : { met: false, line: 'the reviewer has not approved the head' };
+}
+
+/** The Dependabot conditions, each one line. */
+function dependabotConditions(
+  facts: DependabotFacts,
+  repository: UnattendedFacts,
+  reviewer: ReviewerState,
+): Condition[] {
+  return [
+    sameLogin(facts.author, DEPENDABOT)
+      ? { met: true, line: `opened by ${DEPENDABOT}` }
+      : { met: false, line: `opened by ${facts.author ?? 'an unknown account'}, not Dependabot` },
+    commitsCondition(facts.commits),
+    pathCondition(
+      facts.others,
+      'touches only lock files Talos reads and their manifests',
+      'touches other files',
+    ),
+    lockfilesRead(facts.lockfiles),
+    movesCondition(facts.lockfiles),
+    approvedCondition(reviewer),
+    ...repositoryConditions(repository),
   ];
 }
 
@@ -166,10 +248,11 @@ export function decide(input: DecisionInput): Decision {
   const reviewer = reviewerCondition(input.reviewer);
   const owner: Condition = { met: input.owner.approved, line: input.owner.line };
   const unattended = unattendedConditions(input.unattended);
+  const dependabot = dependabotConditions(input.dependabot, input.unattended, input.reviewer);
   const rulesMet = input.rules.every((c) => c.met);
-  const unattendedMet = unattended.every((c) => c.met);
+  const without = [unattended, dependabot].some((conditions) => conditions.every((c) => c.met));
   let state: DecisionState = 'wait';
-  if (rulesMet && reviewer.met && (owner.met || unattendedMet)) state = 'pass';
+  if (rulesMet && reviewer.met && (owner.met || without)) state = 'pass';
   else if (!rulesMet || BLOCKING.has(input.reviewer.kind)) state = 'fail';
   return {
     state,
@@ -178,5 +261,6 @@ export function decide(input: DecisionInput): Decision {
     reviewer,
     owner,
     unattended,
+    dependabot,
   };
 }

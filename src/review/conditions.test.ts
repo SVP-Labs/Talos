@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decide,
   type DecisionInput,
+  type DependabotFacts,
   listed,
   type ReviewerState,
   reviewerCondition,
@@ -20,6 +21,25 @@ const META: UnattendedFacts = {
   onChannel: true,
 };
 
+/** A PR by Thea that touches source: nothing about it is a dependency bump. */
+const NOT_A_BUMP: DependabotFacts = {
+  author: 'thea-svp[bot]',
+  commits: { total: 1, dependabot: 0 },
+  others: ['src/a/util.ts'],
+  lockfiles: { read: 0, notRead: [], bumped: 0, beyond: [] },
+};
+
+/** A Dependabot bump meeting every Dependabot condition. */
+const BUMP: DependabotFacts = {
+  author: 'dependabot[bot]',
+  commits: { total: 2, dependabot: 2 },
+  others: [],
+  lockfiles: { read: 1, notRead: [], bumped: 1, beyond: [] },
+};
+
+/** Dependabot's PR closes no issue, so the debt and chore conditions never hold for it. */
+const NO_ISSUE: Partial<UnattendedFacts> = { closingCount: 0, issue: undefined };
+
 const RULES = [
   { met: true, line: 'branch T-12 closes #12 and no other issue' },
   { met: true, line: 'the PR body has Problem, Discussion and Solution' },
@@ -34,6 +54,7 @@ function input(
     reviewer: { kind: 'approved', round: 1 },
     owner: { approved: false, line: 'the owner has not approved the head' },
     unattended: { ...META, ...unattended },
+    dependabot: NOT_A_BUMP,
     ...overrides,
   };
 }
@@ -168,6 +189,37 @@ describe('decide', () => {
       line: 'the repository is at evaluate: every PR needs the owner',
     });
     expect(decide(input({ owner: OWNER_OK }, { onChannel: false })).state).toBe('pass');
+  });
+});
+
+describe('decide on a Dependabot bump', () => {
+  const bump = (
+    overrides: Partial<DecisionInput> = {},
+    unattended: Partial<UnattendedFacts> = {},
+  ): DecisionInput => input({ dependabot: BUMP, ...overrides }, { ...NO_ISSUE, ...unattended });
+
+  it('passes a patch or minor bump the reviewer approved, without the owner', () => {
+    const decision = decide(bump());
+    expect(decision.state).toBe('pass');
+    expect(decision.dependabot.every((c) => c.met)).toBe(true);
+    expect(decision.unattended.some((c) => !c.met)).toBe(true);
+  });
+
+  it('lists each Dependabot condition, met', () => {
+    expect(decide(bump()).dependabot).toEqual([
+      { met: true, line: 'opened by dependabot[bot]' },
+      { met: true, line: "every commit is Dependabot's, with a verified signature" },
+      { met: true, line: 'touches only lock files Talos reads and their manifests' },
+      { met: true, line: 'Talos read every lock file it changes' },
+      {
+        met: true,
+        line: 'its lock files move only patch or minor versions, and what those require',
+      },
+      { met: true, line: 'the reviewer approved the head' },
+      { met: true, line: 'touches no protected path' },
+      { met: true, line: 'not the Talos repository' },
+      { met: true, line: 'the repository is on a channel' },
+    ]);
   });
 });
 

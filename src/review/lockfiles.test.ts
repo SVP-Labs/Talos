@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  bumpCheck,
   diffPackages,
   type LockfileDiff,
   lockfileDiffs,
@@ -105,6 +106,52 @@ describe('the packages requiring one', () => {
     const [line] = lockfileLines({ path: 'yarn.lock', packages: diffPackages([], head) });
     const named = users.slice(0, 10).map((user) => `${user} 1.0.0`);
     expect(line).toBe(`added core 1.0.0 (required by ${named.join(', ')}, 2 more)`);
+  });
+});
+
+describe('bumpCheck', () => {
+  const read = (base: Locked[], head: Locked[], path = 'pnpm-lock.yaml'): LockfileDiff => ({
+    path,
+    packages: diffPackages(base, head),
+  });
+
+  it('takes patch and minor moves as bumps', () => {
+    const base = [locked('a', '1.2.3'), locked('b', '2.0.0'), locked('kept', '1.0.0')];
+    const head = [locked('a', '1.2.4'), locked('b', '2.5.0'), locked('kept', '1.0.0')];
+    expect(bumpCheck([read(base, head)])).toEqual({
+      read: 1,
+      notRead: [],
+      bumped: 2,
+      beyond: [],
+    });
+  });
+
+  it('takes a patch move below 1.0.0, a v prefix and fewer than three numbers', () => {
+    const base = [locked('zero', '0.4.1'), locked('v', 'v1.0.0'), locked('py', '2.1')];
+    const head = [locked('zero', '0.4.9'), locked('v', 'v1.1.0'), locked('py', '2.3')];
+    expect(bumpCheck([read(base, head)]).beyond).toEqual([]);
+  });
+
+  it('takes the packages a bump requires at head, through each other', () => {
+    const base = [locked('app', '1.0.0')];
+    const head = [
+      locked('app', '1.1.0', 'helper'),
+      locked('helper', '3.0.0', 'deep'),
+      locked('deep', '0.1.0'),
+    ];
+    expect(bumpCheck([read(base, head)])).toMatchObject({ bumped: 1, beyond: [] });
+  });
+
+  it('takes a second release line bumped beside the first', () => {
+    const base = [locked('a', '1.0.0'), locked('a', '2.0.0')];
+    const head = [locked('a', '1.0.1'), locked('a', '2.1.0')];
+    expect(bumpCheck([read(base, head)])).toMatchObject({ bumped: 1, beyond: [] });
+  });
+
+  it('counts the lock files read across the PR', () => {
+    const one = read([locked('a', '1.0.0')], [locked('a', '1.0.1')]);
+    const two = read([locked('b', '1.0.0')], [locked('b', '1.1.0')], 'apps/web/pnpm-lock.yaml');
+    expect(bumpCheck([one, two])).toEqual({ read: 2, notRead: [], bumped: 2, beyond: [] });
   });
 });
 

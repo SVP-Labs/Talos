@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultOwners } from './codeowners.js';
-import { extensionFiles, guardedPaths, isGuarded, protectedPaths } from './guard.js';
+import { extensionFiles, guardedPaths, isBumpFile, isGuarded, protectedPaths } from './guard.js';
 import { labelSetter, outsideScope, touchedPaths, typeOf } from './scope.js';
 import { isTestOf, isTestPath } from './testfiles.js';
 import type { IssueEvent, PullFile } from './types.js';
@@ -143,6 +143,26 @@ describe('the guard list', () => {
     for (const file of files) {
       expect(isGuarded(`apps/x/${file}`, { ...GUARD, extensions: files })).toBe(true);
     }
+  });
+});
+
+describe('the files a Dependabot bump may touch', () => {
+  it.each([
+    'package.json',
+    'apps/web/package.json',
+    'pnpm-lock.yaml',
+    'package-lock.json',
+    'npm-shrinkwrap.json',
+    'yarn.lock',
+    'pyproject.toml',
+    'services/api/uv.lock',
+    'poetry.lock',
+    'composer.json',
+    'composer.lock',
+    'Cargo.toml',
+    'crates/core/Cargo.lock',
+  ])('takes %s, a lock file Talos reads or its manifest', (path) => {
+    expect(isBumpFile(path)).toBe(true);
   });
 });
 
