@@ -164,6 +164,19 @@ describe('the files a Dependabot bump may touch', () => {
   ])('takes %s, a lock file Talos reads or its manifest', (path) => {
     expect(isBumpFile(path)).toBe(true);
   });
+  it.each([
+    '.github/workflows/ci.yml',
+    '.github/dependabot.yml',
+    'Dockerfile',
+    'pnpm-workspace.yaml',
+    '.npmrc',
+    'requirements.txt',
+    'Gemfile.lock',
+    'go.sum',
+    'src/package.json.ts',
+  ])('leaves %s to the owner', (path) => {
+    expect(isBumpFile(path)).toBe(false);
+  });
 });
 
 describe('protectedPaths', () => {
