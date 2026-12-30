@@ -30,6 +30,13 @@ describe('parseXml', () => {
     });
   });
 
+  it('decodes numeric references and the XML and common HTML entities', () => {
+    const doc = '<a m="x&#10;y&#x27;s &quot;"><b>&lt;i&gt; &#233; &nbsp; &copy; &euro;</b></a>';
+    expect(parseXml(doc, 'test', [])).toEqual({
+      a: { '@_m': 'x\ny\'s "', b: '<i> é \u00A0 © €' },
+    });
+  });
+
   it('throws an engine error for a truncated or malformed document', () => {
     expect(() => parseXml('<a><b>', 'JUnit', [])).toThrow(
       new EngineError('the JUnit report is not a complete XML document'),
