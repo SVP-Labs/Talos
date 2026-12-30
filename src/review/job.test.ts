@@ -1133,6 +1133,73 @@ describe('reviewJob on a Dependabot bump', () => {
     expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, conclusion: 'success' });
   });
 
+  const waits = async (fake: FakePrGitHub): Promise<void> => {
+    await reviewJobWith(jobContext(fake), deps(fakeModel(APPROVE)));
+    expect(lastCheck(fake)).toMatchObject({ head_sha: HEAD, status: 'in_progress' });
+    expect(lastCheck(fake)).not.toHaveProperty('conclusion');
+  };
+
+  it('waits for the owner on a major bump', async () => {
+    await waits(bumpScenario('2.0.0'));
+  });
+
+  it('waits for the owner on a minor bump below 1.0.0', async () => {
+    const fake = bumpScenario('0.5.0');
+    fake.contents.set(`${BASE}:pnpm-lock.yaml`, lock('a@0.4.1'));
+    await waits(fake);
+  });
+
+  it('waits for the owner on a commit by anyone else', async () => {
+    const fake = bumpScenario();
+    fake.pulls.get(PR)!.commits = 2;
+    fake.commits.set(PR, [
+      ...(fake.commits.get(PR) ?? []),
+      { sha: 'e'.repeat(40), verified: true, author: person(OWNER), committer: person(OWNER) },
+    ]);
+    await waits(fake);
+  });
+
+  it('waits for the owner on a commit Dependabot authored that a person committed', async () => {
+    const fake = bumpScenario();
+    fake.commits.set(PR, [
+      { sha: HEAD, verified: true, author: app(DEPENDABOT), committer: person(OWNER) },
+    ]);
+    await waits(fake);
+  });
+
+  it('waits for the owner on a commit Dependabot authored but did not sign', async () => {
+    const fake = bumpScenario();
+    fake.commits.set(PR, [
+      { sha: HEAD, verified: false, author: app(DEPENDABOT), committer: app(DEPENDABOT) },
+    ]);
+    await waits(fake);
+  });
+
+  it('waits for the owner on a workflow beside the lock file', async () => {
+    const fake = bumpScenario();
+    const workflow = {
+      filename: '.github/workflows/ci.yml',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      patch: '@@ -1 +1 @@\n-uses: a@v1\n+uses: a@v2',
+    };
+    fake.files.set(PR, [...(fake.files.get(PR) ?? []), workflow]);
+    fake.pulls.get(PR)!.changed_files = 3;
+    await waits(fake);
+  });
+
+  it('fails in the merge queue when the lock files cannot be read there', async () => {
+    const fake = bumpScenario();
+    fake.reviews.set(PR, [approvedHead]);
+    fake.before = (call) => {
+      if (call.path.startsWith('repos/o/r/compare/')) throw new TypeError('timeout');
+    };
+    await reviewJobWith(jobContext(fake, queue), deps(fakeModel(APPROVE)));
+    expect(lastCheck(fake)).toMatchObject({ head_sha: GROUP_SHA, conclusion: 'failure' });
+  });
+
   it('passes in the merge queue, reading the lock files again without publishing them', async () => {
     const fake = bumpScenario();
     fake.reviews.set(PR, [approvedHead]);

@@ -148,6 +148,44 @@ describe('bumpCheck', () => {
     expect(bumpCheck([read(base, head)])).toMatchObject({ bumped: 1, beyond: [] });
   });
 
+  it.each([
+    ['a major move', '1.9.0', '2.0.0'],
+    ['a minor move below 1.0.0', '0.4.1', '0.5.0'],
+    ['a downgrade', '1.2.0', '1.1.9'],
+    ['a version without numbers', '1.0.0', 'next'],
+  ])('names %s as beyond a bump', (_name, from, to) => {
+    const check = bumpCheck([read([locked('a', from)], [locked('a', to)])]);
+    expect(check).toMatchObject({ bumped: 0 });
+    expect(check.beyond).toEqual([`a ${from} → ${to} is not a patch or minor move`]);
+  });
+
+  it('names a package added that no bump requires, and one removed', () => {
+    const base = [locked('a', '1.0.0'), locked('gone', '1.0.0')];
+    const head = [locked('a', '1.0.1'), locked('stray', '1.0.0'), locked('other', '1.0.0', 'x')];
+    expect(bumpCheck([read(base, head)]).beyond).toEqual([
+      'other 1.0.0 is added and no bump requires it',
+      'stray 1.0.0 is added and no bump requires it',
+      'gone 1.0.0 is removed',
+    ]);
+  });
+
+  it('takes nothing a major move requires as pulled in by a bump', () => {
+    const base = [locked('a', '1.0.0')];
+    const head = [locked('a', '2.0.0', 'fresh'), locked('fresh', '1.0.0')];
+    expect(bumpCheck([read(base, head)]).beyond).toEqual([
+      'a 1.0.0 → 2.0.0 is not a patch or minor move',
+      'fresh 1.0.0 is added and no bump requires it',
+    ]);
+  });
+
+  it('names the lock files it could not read', () => {
+    const diffs: LockfileDiff[] = [
+      read([locked('a', '1.0.0')], [locked('a', '1.0.1')]),
+      { path: 'yarn.lock', notRead: 'it could not be parsed at head' },
+    ];
+    expect(bumpCheck(diffs)).toMatchObject({ read: 1, notRead: ['yarn.lock'] });
+  });
+
   it('counts the lock files read across the PR', () => {
     const one = read([locked('a', '1.0.0')], [locked('a', '1.0.1')]);
     const two = read([locked('b', '1.0.0')], [locked('b', '1.1.0')], 'apps/web/pnpm-lock.yaml');

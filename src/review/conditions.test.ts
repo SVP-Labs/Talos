@@ -223,6 +223,113 @@ describe('decide on a Dependabot bump', () => {
   });
 });
 
+describe('decide on a Dependabot PR that waits for the owner', () => {
+  const bump = (
+    overrides: Partial<DecisionInput> = {},
+    unattended: Partial<UnattendedFacts> = {},
+  ): DecisionInput => input({ dependabot: BUMP, ...overrides }, { ...NO_ISSUE, ...unattended });
+  const lockfiles = (facts: Partial<DependabotFacts['lockfiles']>) => ({
+    dependabot: { ...BUMP, lockfiles: { ...BUMP.lockfiles, ...facts } },
+  });
+
+  const flips: [string, Partial<DecisionInput>, Partial<UnattendedFacts>, string][] = [
+    [
+      'a major move',
+      lockfiles({ beyond: ['a 1.2.3 → 2.0.0 is not a patch or minor move'] }),
+      {},
+      'moves more than a patch or minor bump: a 1.2.3 → 2.0.0 is not a patch or minor move',
+    ],
+    [
+      'a lock file not read',
+      lockfiles({ notRead: ['yarn.lock'] }),
+      {},
+      'lock files not read: yarn.lock',
+    ],
+    ['no package bumped', lockfiles({ bumped: 0 }), {}, 'its lock files bump no package'],
+    [
+      'a workflow and a Dockerfile',
+      { dependabot: { ...BUMP, others: ['.github/workflows/ci.yml', 'Dockerfile'] } },
+      {},
+      'touches other files: .github/workflows/ci.yml, Dockerfile',
+    ],
+    [
+      'a protected path',
+      {},
+      { protectedPaths: ['package.json'] },
+      'touches protected paths: package.json',
+    ],
+    [
+      'a commit by anyone else',
+      { dependabot: { ...BUMP, commits: { total: 3, dependabot: 2 } } },
+      {},
+      "1 of 3 commits are not Dependabot's with a verified signature",
+    ],
+    [
+      'a PR another account opened',
+      { dependabot: { ...BUMP, author: 'someone' } },
+      {},
+      'opened by someone, not Dependabot',
+    ],
+    [
+      'the Talos repository',
+      {},
+      { isTalos: true },
+      'the Talos repository: every PR needs the owner',
+    ],
+    [
+      'a repository at evaluate',
+      {},
+      { onChannel: false },
+      'the repository is at evaluate: every PR needs the owner',
+    ],
+    [
+      'agents off, so no review approved the head',
+      { reviewer: { kind: 'off' } },
+      {},
+      'agents are off here: no review by the reviewer approved the head',
+    ],
+  ];
+
+  it.each(flips)('waits on %s, naming it', (_name, overrides, unattended, line) => {
+    const decision = decide(bump(overrides, unattended));
+    expect(decision.state).toBe('wait');
+    expect(decision.dependabot.filter((c) => !c.met)).toEqual([{ met: false, line }]);
+    expect(decide(bump({ ...overrides, owner: OWNER_OK }, unattended)).state).toBe('pass');
+  });
+
+  it('waits on a bump that changes no lock file Talos reads', () => {
+    const decision = decide(bump(lockfiles({ read: 0, bumped: 0 })));
+    expect(decision.state).toBe('wait');
+    expect(decision.dependabot.filter((c) => !c.met)).toEqual([
+      { met: false, line: 'changes no lock file Talos reads' },
+      { met: false, line: 'its lock files bump no package' },
+    ]);
+  });
+
+  it('waits on a reviewer that has not approved the head, naming it', () => {
+    const reviewer: ReviewerState = { kind: 'waiting', reason: 'the PR is a draft' };
+    expect(decide(bump({ reviewer, owner: OWNER_OK })).dependabot[5]).toEqual({
+      met: false,
+      line: 'the reviewer has not approved the head',
+    });
+  });
+
+  it('names an author GitHub does not report', () => {
+    expect(decide(bump({ dependabot: { ...BUMP, author: undefined } })).dependabot[0]).toEqual({
+      met: false,
+      line: 'opened by an unknown account, not Dependabot',
+    });
+  });
+
+  it('counts commits GitHub did not list as not Dependabot', () => {
+    const facts = { dependabot: { ...BUMP, commits: { total: 0, dependabot: 0 } } };
+    expect(decide(bump(facts)).dependabot[1]).toEqual({
+      met: false,
+      line: "0 of 0 commits are not Dependabot's with a verified signature",
+    });
+  });
+});
+
 describe('reviewerCondition', () => {
   it('says what each state means', () => {
     expect(reviewerCondition({ kind: 'off' })).toEqual({
