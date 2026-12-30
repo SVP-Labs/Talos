@@ -279,6 +279,24 @@ describe('oversize', () => {
 });
 
 describe('lock files', () => {
+  it('carries a lock file entry no listed file shows, such as the files GitHub did not list', () => {
+    const unlisted = {
+      path: '(2999 changed files GitHub did not list)',
+      text: 'not read: a lock file among them could not be found',
+    };
+    const { user } = buildPrompt({ ...INPUT, lockfiles: [...INPUT.lockfiles, unlisted] });
+    expect(user).toContain(
+      [
+        'diff --git a/logo.png b/logo.png',
+        '(modified)',
+        '(GitHub shows no diff: binary, or too large)',
+        '(2999 changed files GitHub did not list)',
+        'not read: a lock file among them could not be found',
+      ].join('\n'),
+    );
+    expect(user.match(/changed a 1\.0\.0 → 2\.0\.0/g)).toHaveLength(1);
+  });
+
   it('caps their packages like the diff, all lock files together, at whole lines', () => {
     const line = `added ${'x'.repeat(93)}`;
     const text = Array.from({ length: (LIMITS.diff * 0.75) / 100 }, () => line).join('\n');

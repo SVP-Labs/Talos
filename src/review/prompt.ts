@@ -219,9 +219,18 @@ function authorLine(author: string | undefined): string {
     : `GitHub reports its author as \`${author}\`.`;
 }
 
+/**
+ * The diff, then every lock file entry no listed lock file shows, such as the one for the files
+ * GitHub did not list: the prompt carries each entry `talos/lockfiles` does.
+ */
 function diffText(input: PromptInput): string {
   const lockfiles = lockfileTexts(input);
-  return input.files.map((file) => diffOf(file, lockfiles)).join('\n');
+  const shown = new Set(input.files.filter((file) => isLockfile(file.path)).map((f) => f.path));
+  const rest = [...lockfiles].filter(([path]) => !shown.has(path));
+  return [
+    ...input.files.map((file) => diffOf(file, lockfiles)),
+    ...rest.map(([path, text]) => `${path}\n${text}`),
+  ].join('\n');
 }
 
 /** The prompt for one review of the PR's head. */
