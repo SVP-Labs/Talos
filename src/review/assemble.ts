@@ -94,6 +94,13 @@ function unattendedFacts(
  */
 const WEB_FLOW = 'web-flow';
 
+/** GitHub lists at most 3,000 of a PR's files: any it left out may be anything at all. */
+function unlisted({ pull, files }: ReviewFacts): string[] {
+  const missing = pull.changedFiles - files.length;
+  if (missing <= 0) return [];
+  return [`${missing} changed ${missing === 1 ? 'file' : 'files'} GitHub did not list`];
+}
+
 function dependabotFacts(
   facts: ReviewFacts,
   touched: readonly string[],
@@ -105,7 +112,7 @@ function dependabotFacts(
   return {
     author: facts.pull.author,
     commits: { total: facts.pull.commits, dependabot: signed.length },
-    others: touched.filter((path) => !isBumpFile(path)),
+    others: [...touched.filter((path) => !isBumpFile(path)), ...unlisted(facts)],
     lockfiles: bumpCheck(lockfiles),
   };
 }

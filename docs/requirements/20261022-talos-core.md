@@ -406,7 +406,8 @@ added, removed and changed in place, each added or changed one with the packages
 head, read through the API at the merge base and the head, so the PR's code never runs. A lock
 file Talos can't read is named as not read, never shown as unchanged. For every PR, that alone is
 still not a finding: the version a lock file resolves is confirmed by the gate's dependency checks
-and the owner's guard-list review (C16).
+and the owner's guard-list review, or, for a Dependabot patch or minor bump, by the lockfile check
+that it moves only that bump and the reviewer's approval of the head (C16).
 
 **Rejected:**
 
@@ -935,7 +936,8 @@ checks the lockfile against the registry.
 The fast lane: a release younger than a day is allowed when it is the fixed version of an
 advisory that affects the version it replaces, so an urgent security fix never waits. Any
 other young release needs an entry under `supply_chain.allow` in `talos.yml`, with a reason and
-an expiry of at most seven days. Both `talos.yml` and lockfiles need the owner (C16).
+an expiry of at most seven days. Both `talos.yml` and lockfiles need the owner, except a lockfile
+in a Dependabot patch or minor bump (C16).
 
 **Rejected:**
 

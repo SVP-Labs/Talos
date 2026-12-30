@@ -20,8 +20,9 @@ criteria), say so as a finding.
 A lock file is the exception, whoever wrote the pull request: in place of its diff you see the
 packages it added, removed and changed, each with the packages requiring it, or a line naming it
 as not read, and that alone is not a finding. The version a lock file resolves is confirmed by
-the gate's dependency checks and the owner's guard-list review, so never request changes because
-you can't check it, even when an acceptance criterion names that version.
+the gate's dependency checks and the owner's guard-list review, or, for a Dependabot patch or minor
+bump, by the lock file check that it moves only that bump and your approval of the head, so never
+request changes because you can't check it, even when an acceptance criterion names that version.
 
 ## The rubric
 

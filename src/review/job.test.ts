@@ -1206,6 +1206,20 @@ describe('reviewJob on a Dependabot bump', () => {
     await waits(fake);
   });
 
+  it('waits for the owner when GitHub lists fewer files than the PR changes', async () => {
+    const fake = bumpScenario();
+    fake.pulls.get(PR)!.changed_files = 4;
+    await waits(fake);
+    const { summary } = output(lastCheck(fake));
+    expect(summary).toContain('- [ ] touches other files: 2 changed files GitHub did not list');
+    const one = bumpScenario();
+    one.pulls.get(PR)!.changed_files = 3;
+    await waits(one);
+    expect(output(lastCheck(one)).summary).toContain(
+      '- [ ] touches other files: 1 changed file GitHub did not list',
+    );
+  });
+
   it('waits for the owner on a workflow beside the lock file', async () => {
     const fake = bumpScenario();
     const workflow = {
