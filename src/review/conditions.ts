@@ -232,16 +232,22 @@ const BLOCKING: ReadonlySet<ReviewerState['kind']> = new Set([
   'no-verdict',
 ]);
 
-function titleOf(state: DecisionState, input: DecisionInput, reviewer: Condition): string {
+function titleOf(
+  state: DecisionState,
+  input: DecisionInput,
+  reviewer: Condition,
+  unattendedMet: boolean,
+): string {
   const rule = input.rules.find((c) => !c.met);
   if (rule !== undefined) return `Fails: ${rule.line}`;
   if (state === 'fail') return `Fails: ${reviewer.line}`;
   if (state === 'wait') {
     return reviewer.met ? "Waits for the owner's approval" : `Waits: ${reviewer.line}`;
   }
-  return input.owner.approved
-    ? 'Passes: the owner approved'
-    : 'Passes as debt or chore work, without the owner';
+  if (input.owner.approved) return 'Passes: the owner approved';
+  return unattendedMet
+    ? 'Passes as debt or chore work, without the owner'
+    : 'Passes as a Dependabot patch or minor bump, without the owner';
 }
 
 export function decide(input: DecisionInput): Decision {
@@ -250,13 +256,14 @@ export function decide(input: DecisionInput): Decision {
   const unattended = unattendedConditions(input.unattended);
   const dependabot = dependabotConditions(input.dependabot, input.unattended, input.reviewer);
   const rulesMet = input.rules.every((c) => c.met);
-  const without = [unattended, dependabot].some((conditions) => conditions.every((c) => c.met));
+  const unattendedMet = unattended.every((c) => c.met);
+  const dependabotMet = dependabot.every((c) => c.met);
   let state: DecisionState = 'wait';
-  if (rulesMet && reviewer.met && (owner.met || without)) state = 'pass';
+  if (rulesMet && reviewer.met && (owner.met || unattendedMet || dependabotMet)) state = 'pass';
   else if (!rulesMet || BLOCKING.has(input.reviewer.kind)) state = 'fail';
   return {
     state,
-    title: titleOf(state, input, reviewer),
+    title: titleOf(state, input, reviewer, unattendedMet),
     rules: input.rules,
     reviewer,
     owner,

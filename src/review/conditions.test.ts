@@ -201,8 +201,13 @@ describe('decide on a Dependabot bump', () => {
   it('passes a patch or minor bump the reviewer approved, without the owner', () => {
     const decision = decide(bump());
     expect(decision.state).toBe('pass');
+    expect(decision.title).toBe('Passes as a Dependabot patch or minor bump, without the owner');
     expect(decision.dependabot.every((c) => c.met)).toBe(true);
     expect(decision.unattended.some((c) => !c.met)).toBe(true);
+  });
+
+  it('names the owner in the title when the owner approved the bump too', () => {
+    expect(decide(bump({ owner: OWNER_OK })).title).toBe('Passes: the owner approved');
   });
 
   it('lists each Dependabot condition, met', () => {
@@ -293,6 +298,7 @@ describe('decide on a Dependabot PR that waits for the owner', () => {
   it.each(flips)('waits on %s, naming it', (_name, overrides, unattended, line) => {
     const decision = decide(bump(overrides, unattended));
     expect(decision.state).toBe('wait');
+    expect(decision.title).toBe("Waits for the owner's approval");
     expect(decision.dependabot.filter((c) => !c.met)).toEqual([{ met: false, line }]);
     expect(decide(bump({ ...overrides, owner: OWNER_OK }, unattended)).state).toBe('pass');
   });

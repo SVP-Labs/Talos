@@ -19,7 +19,10 @@ function item(condition: Condition): string {
   return `- [${condition.met ? 'x' : ' '}] ${condition.line}`;
 }
 
-/** One line per condition: the PR's rules, the reviewer, the owner, then debt and chore work. */
+/**
+ * One line per condition: the PR's rules, the reviewer, the owner, then debt and chore work and
+ * Dependabot bumps.
+ */
 export function checkSummary(decision: Decision): string {
   return [
     ...decision.rules.map(item),
@@ -29,6 +32,10 @@ export function checkSummary(decision: Decision): string {
     'Without the owner, debt and chore work lands when all of these hold:',
     '',
     ...decision.unattended.map(item),
+    '',
+    'Without the owner, a Dependabot patch or minor bump lands when all of these hold:',
+    '',
+    ...decision.dependabot.map(item),
   ].join('\n');
 }
 
