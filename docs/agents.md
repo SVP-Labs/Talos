@@ -137,8 +137,8 @@ group and merges in order.
 - The reviewer reviews a ready PR once per head commit, where agents are on, and once more on
   the same head when a finding gets a reply (below). Its review opens with a `talos-review/1`
   line (below), then a one-line summary and up to 20 findings.
-- **APPROVE:** nothing to change. `talos/review` now passes on its own for debt and chore work,
-  or waits for the owner (section 7).
+- **APPROVE:** nothing to change. `talos/review` now passes on its own for debt and chore work
+  and for a Dependabot patch or minor bump, or waits for the owner (section 7).
 - **REQUEST_CHANGES:** the next round. Answer every finding with a commit or a reasoned reply;
   never resolve a thread you didn't address. Check, then push.
 - **A reply gets one more look.** While the reviewer's latest review of the head requests
@@ -189,6 +189,14 @@ repository is at `evaluate`: there the owner approves on GitHub (C16, C18).
 the files it names, nothing guarded or protected, test integrity clean) needs no card: the
 reviewer's approval is enough, except while the repository is at `evaluate`, where every PR
 waits for the owner on GitHub (X2).
+
+**A Dependabot patch or minor bump** needs no card either: `dependabot[bot]` opened it, every
+commit is Dependabot's with a verified signature, it touches only lockfiles Talos parses and their
+manifests, `talos/lockfiles` read each one and shows only patch or minor moves (below `1.0.0`, a
+minor counts as major) plus the packages added that those require at head, the reviewer approved
+the head, nothing is `protected`, and the repository is neither Talos itself nor at `evaluate`. A
+major, a lockfile not read, a workflow, a Dockerfile or any other file, or a commit by anyone else
+waits for the owner. `talos/review`'s summary lists each of these conditions, met or not (C16).
 
 ## 8. How work stands: ask, don't remember
 

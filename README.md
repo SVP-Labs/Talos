@@ -10,7 +10,8 @@ a repository can change what judges it. The gate runs the same checks on the PR'
 and fails only on what is new, so a repository is green the day it comes in, and its old
 findings become debt that a weekly job files as tickets. Talos's reviewer App publishes
 `talos/review`, which decides what may land: the owner approves every PR except debt and chore
-work that stays inside the files its issue names. Thea, the owner's assistant, is the only
+work that stays inside the files its issue names, and Dependabot's patch and minor bumps whose
+lock files show only that bump. Thea, the owner's assistant, is the only
 implementer: she claims tickets, checks before every push, and asks Talos how work stands
 instead of remembering it.
 

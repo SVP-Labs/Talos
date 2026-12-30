@@ -256,8 +256,9 @@ The commits the merge queue tests together, on a temporary branch, before it pus
 
 **talos/review**
 The check run the reviewer publishes and the ruleset requires. It passes only when the PR keeps
-the ticket rules, the reviewer approved where agents are on, and the owner approved or the
-debt-and-chore exception holds (C16).
+the ticket rules, the reviewer approved where agents are on, and the owner approved, the
+debt-and-chore exception holds, or the PR is a Dependabot patch or minor bump the reviewer
+approved (C16).
 
 **Review round**
 One REQUEST_CHANGES from the reviewer and the answer to it. A PR gets at most five; a sixth
