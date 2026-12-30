@@ -12,12 +12,6 @@ trustPolicyExclude:
   # published before undici's later releases gained provenance.
   - undici-types@6.21.0
 
-# Stryker's Vitest runner predates Vitest 5, which joins a test's suites with " > "; without this
-# the runner selects no tests for a mutant and every mutant survives. Drop it once a runner
-# release supports Vitest 5.
-patchedDependencies:
-  '@stryker-mutator/vitest-runner@10.0.0': patches/@stryker-mutator__vitest-runner@10.0.0.patch
-
 # Fixed releases of what dev tools pin to vulnerable ones.
 overrides:
   markdownlint-cli2>markdown-it: 15.0.3
@@ -30,7 +24,8 @@ overrides:
   micromark-extension-math>katex: 0.18.2
   typed-rest-client>qs: 6.16.1
   # minimatch 11.0.8 fixes two advisories; eslint-plugin-import-x 4.17.1 imports makeRe, which 11
-  # dropped, so it stays on 10 and is left out here.
+  # dropped, and type-coverage-core accepts no minimatch past 10, so both stay on 10 and are left
+  # out here.
   '@stryker-mutator/core>minimatch': ^11.0.8
   eslint>minimatch: ^11.0.8
   '@eslint/config-array>minimatch': ^11.0.8

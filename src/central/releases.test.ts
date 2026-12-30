@@ -37,17 +37,17 @@ function page(nodes: object[], next: string | null) {
 
 describe('tagOf', () => {
   it('dates a lightweight tag by its commit and an annotated one by its tagger', () => {
-    expect(tagOf(lightweight('v1.0.0', sha('a'), 'c1') as never)).toEqual({
+    expect(tagOf(lightweight('v1.0.0', sha('a'), 'c1'))).toEqual({
       name: 'v1.0.0',
       sha: sha('a'),
       taggedAt: 'c1',
     });
-    expect(tagOf(annotated('v1.1.0', sha('b'), 't2', 'c2') as never)).toEqual({
+    expect(tagOf(annotated('v1.1.0', sha('b'), 't2', 'c2'))).toEqual({
       name: 'v1.1.0',
       sha: sha('b'),
       taggedAt: 't2',
     });
-    expect(tagOf(annotated('v1.1.0', sha('b'), null, 'c2') as never)?.taggedAt).toBe('c2');
+    expect(tagOf(annotated('v1.1.0', sha('b'), null, 'c2'))?.taggedAt).toBe('c2');
   });
 
   it('takes a tag of a tree or of another tag for no release', () => {

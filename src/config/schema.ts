@@ -16,9 +16,9 @@ function canonical(path: string): string {
 const relativePath = z
   .string()
   .min(1)
-  .refine((path) => !path.includes('\\'), { message: 'must use / between directories' })
+  .refine((path) => !path.includes('\\'), { error: 'must use / between directories' })
   .refine((path) => !path.startsWith('/') && !path.split('/').includes('..'), {
-    message: 'must be a path inside the repository',
+    error: 'must be a path inside the repository',
   })
   .transform(canonical);
 

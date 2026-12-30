@@ -122,11 +122,6 @@ const AFTER_PINS: Readonly<
   },
 };
 
-export type LanguageAssets = {
-  /** The Stryker Vitest runner's patch, when this Talos ships it. */
-  readonly runnerPatch: string | undefined;
-};
-
 /**
  * Every language's files, in the order they build on each other: Python's tables move before
  * its pins go into `pyproject.toml`. Returns the first text of the extension files the moved
@@ -136,7 +131,6 @@ export function languageSteps(
   draft: Draft,
   config: TalosConfig,
   packs: readonly Pack[],
-  assets: LanguageAssets,
 ): ReadonlyMap<string, Seed> {
   const seeds = new Map<string, Seed>();
   const components = config.components;
@@ -148,6 +142,6 @@ export function languageSteps(
   if (components.some((c) => c.lang === 'ts' || c.lang === 'lua')) {
     edit(draft, '.gitattributes', withLf, 'line-endings');
   }
-  supplyChain(draft, components, config.exclude, assets.runnerPatch);
+  supplyChain(draft, components, config.exclude);
   return seeds;
 }
