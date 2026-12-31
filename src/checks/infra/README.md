@@ -21,6 +21,14 @@ Every tool comes from `tools.lock`, PSScriptAnalyzer included (its PowerShell Ga
 imported by path). `pwsh` itself must be on `PATH`, as it is on GitHub's runners; without it
 `infra/powershell` is an engine error.
 
+PSScriptAnalyzer 1.25.0 races with itself now and then: its casing rule throws a null reference
+from `CommandInfo.get_Parameters()` on a file that passes in another `pwsh`. A file that throws
+exactly that is analysed again in a fresh `pwsh`, up to three runs in all, and each retry is a
+warning naming the file, the attempt and the exception. A file that throws anything else, on any
+run, or the race on all three, is an engine error that names each such file with its exception's
+type and message, then each exception whole. The runner ends `pwsh` itself once both of its output
+files are written, as the analyser can leave threads behind that keep `pwsh` from exiting.
+
 ## What each tool is held to
 
 - **shellcheck:** every optional check except SC2250 (braces around every variable), at every

@@ -41,6 +41,12 @@ export function pssaSettings(): string {
  * `$Out`, each naming the file as listed. A file whose analysis throws goes to `$Failed` with the
  * exception whole (type, message, inner exceptions and stack) and adds no results, so a retry of
  * that file cannot report any twice.
+ *
+ * Every `Invoke-ScriptAnalyzer` opens a pool of PowerShell sessions it never disposes, and after
+ * the parameter-lookup race that pool's foreground threads can keep pwsh alive once the script
+ * ends. So the runner ends the process itself, with exit code 0, only after `Set-Content` has
+ * written and closed both files. Any error before that stops the script under
+ * `$ErrorActionPreference = 'Stop'`, and pwsh exits non-zero.
  */
 const PSSA_RUNNER = String.raw`param(
   [Parameter(Mandatory)][string] $Module,
@@ -73,7 +79,14 @@ foreach ($file in Get-Content -LiteralPath $List) {
 }
 ConvertTo-Json -InputObject $records.ToArray() -Depth 3 | Set-Content -LiteralPath $Out -Encoding utf8
 ConvertTo-Json -InputObject $failures.ToArray() -Depth 3 | Set-Content -LiteralPath $Failed -Encoding utf8
+[System.Environment]::Exit(0)
 `;
+
+/**
+ * How many runs a file gets while it throws nothing but the parameter-lookup race: the first and
+ * two retries. Each fresh pwsh hits the race independently of the runs before it.
+ */
+export const PSSA_ATTEMPTS = 3;
 
 const failure = z.object({ file: z.string(), error: z.string() });
 
@@ -158,6 +171,23 @@ function headline(error: string): string {
 }
 
 /**
+ * Whether an exception is PSScriptAnalyzer's parameter-lookup race rather than a verdict on the
+ * file. Its rules run on worker threads and read `CommandInfo.Parameters` of commands it looked up
+ * in PowerShell sessions of its own. For a cmdlet with dynamic parameters PowerShell hands that
+ * read to the session's own thread through an engine event, and when that hand-off comes back
+ * empty the getter dereferences the missing metadata: a null reference thrown by
+ * `CommandInfo.get_Parameters()` itself, on a file that analyses cleanly in a fresh pwsh. Nothing
+ * else is taken for it.
+ */
+export function isParameterRace(error: string): boolean {
+  const [type, top] = error.trim().split(/\r?\n/);
+  return (
+    type?.startsWith('System.NullReferenceException:') === true &&
+    top?.trim() === 'at System.Management.Automation.CommandInfo.get_Parameters()'
+  );
+}
+
+/**
  * A fault naming each file with its exception's type and message first, so a clipped reason still
  * says what was thrown where, then each exception whole.
  */
@@ -170,9 +200,13 @@ function threw(failures: readonly Failure[], when: string): EngineError {
 
 /**
  * PSScriptAnalyzer from `tools.lock`, run through pwsh with the settings Talos writes into its
- * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file. A file
- * whose analysis throws is analysed once more in a fresh pwsh, which shares no state with the run
- * that threw, and a file that throws again is a fault.
+ * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file.
+ *
+ * A file whose analysis throws is a fault, but for PSScriptAnalyzer's parameter-lookup race: when
+ * every file that threw hit only that, those files are analysed again in a fresh pwsh, which shares
+ * no state with the run that threw, up to `PSSA_ATTEMPTS` runs in all. Each retry is a warning
+ * naming the file, the attempt and the exception. Any other exception, on any run, is a fault at
+ * once, and so is the race on the last attempt.
  */
 export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   const files = powershellFiles(ctx.facts.files);
@@ -180,13 +214,20 @@ export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   const module = await ctx.tools.path('psscriptanalyzer');
   await writeFile(join(ctx.scratch, 'settings.psd1'), pssaSettings());
   await writeFile(join(ctx.scratch, 'analyse.ps1'), PSSA_RUNNER);
-  const first = await analyse(ctx, module, files);
-  if (first.failures.length === 0) return first.findings;
-  const retry = await analyse(
-    ctx,
-    module,
-    first.failures.map((f) => f.file),
-  );
-  if (retry.failures.length > 0) throw threw(retry.failures, ' again on its retry');
-  return [...first.findings, ...retry.findings];
+  const findings: Finding[] = [];
+  let pending: readonly string[] = files;
+  for (let attempt = 1; ; attempt += 1) {
+    const run = await analyse(ctx, module, pending);
+    findings.push(...run.findings);
+    if (run.failures.length === 0) return findings;
+    const on = attempt === 1 ? '' : ` on attempt ${String(attempt)}`;
+    if (!run.failures.every((f) => isParameterRace(f.error))) throw threw(run.failures, on);
+    if (attempt >= PSSA_ATTEMPTS) throw threw(run.failures, ` on all ${String(attempt)} attempts`);
+    const of = `attempt ${String(attempt)} of ${String(PSSA_ATTEMPTS)}`;
+    for (const f of run.failures) {
+      const what = `PSScriptAnalyzer's parameter-lookup race on ${f.file}, ${of}`;
+      ctx.log.warn(`infra/powershell: ${what}, analysing it again: ${headline(f.error)}`);
+    }
+    pending = run.failures.map((f) => f.file);
+  }
 }

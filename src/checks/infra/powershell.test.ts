@@ -1,13 +1,21 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parsePssa, powershell, pssaSettings } from './powershell.js';
+import {
+  PSSA_ATTEMPTS,
+  isParameterRace,
+  parsePssa,
+  powershell,
+  pssaSettings,
+} from './powershell.js';
 import { infraContext, ok, recording } from './test/context.js';
 import type { Call } from './test/context.js';
 import { EngineError } from '../../core/check.js';
+import type { CheckContext } from '../../core/check.js';
+import { silentLogger } from '../../core/log.js';
 import { VERDICT_CAPS } from '../../engine/verdict-caps.js';
 import { ExecError } from '../../exec/exec.js';
-import type { ExecResult } from '../../exec/exec.js';
+import type { Exec, ExecResult } from '../../exec/exec.js';
 
 /** Talos's runner over PSScriptAnalyzer 1.25.0 in pwsh 7.6.8, messages as printed. */
 const RECORDED = JSON.stringify([
@@ -90,12 +98,47 @@ async function answer(call: Call, records: string, failures: unknown[] = []): Pr
 const NULL_LINE =
   'System.NullReferenceException: Object reference not set to an instance of an object.';
 
-/** A null reference shaped as `Exception.ToString()` prints one: type, message, then stack. */
-const NULL_REFERENCE = [
+/**
+ * PSScriptAnalyzer 1.25.0's parameter-lookup race in pwsh 7.5.0, as `Exception.ToString()` prints
+ * it, cut after the rule's frame.
+ */
+const RACE = [
+  'System.NullReferenceException: Object reference not set to an instance of an object.',
+  '   at System.Management.Automation.CommandInfo.get_Parameters()',
+  '   at Microsoft.Windows.PowerShell.ScriptAnalyzer.BuiltinRules.UseCorrectCasing.AnalyzeScript(Ast ast, String fileName)+MoveNext()',
+].join('\n');
+
+/** A null reference from elsewhere in the analyser: not the race, so a verdict on the file. */
+const OTHER_NULL = [
   'System.NullReferenceException: Object reference not set to an instance of an object.',
   '   at Microsoft.Windows.PowerShell.ScriptAnalyzer.Commands.InvokeScriptAnalyzerCommand.ProcessPath()',
   '   at System.Management.Automation.Cmdlet.DoProcessRecord()',
 ].join('\n');
+
+const STOPPED =
+  'System.Management.Automation.PipelineStoppedException: The pipeline has been stopped.';
+
+describe('isParameterRace', () => {
+  it('is a null reference thrown by CommandInfo.get_Parameters itself, and nothing else', () => {
+    expect(isParameterRace(RACE)).toBe(true);
+    expect(isParameterRace(`${RACE.replaceAll('\n', '\r\n')}\r\n`)).toBe(true);
+    expect(isParameterRace(OTHER_NULL)).toBe(false);
+    expect(isParameterRace(STOPPED)).toBe(false);
+    const deeper = RACE.replace('   at System', '   at System.Foo.Bar()\n   at System');
+    expect(isParameterRace(deeper)).toBe(false);
+    expect(isParameterRace('')).toBe(false);
+  });
+});
+
+/** A context over `files` whose warnings land in `warnings`. */
+async function warned(
+  files: Readonly<Record<string, string>>,
+  exec: Exec,
+  warnings: string[],
+): Promise<CheckContext> {
+  const ctx = await infraContext(files, exec);
+  return { ...ctx, log: { ...silentLogger, warn: (message) => warnings.push(message) } };
+}
 
 describe('powershell', () => {
   it('runs the analyser through pwsh with the module from tools.lock', async () => {
@@ -123,46 +166,76 @@ describe('powershell', () => {
     await expect(powershell(again)).rejects.toThrow('PSScriptAnalyzer exited 1:\nCannot find path');
   });
 
-  it('analyses again only the file that threw, and keeps the findings of every run', async () => {
+  it('analyses a file again while it hits the race, and keeps every run', async () => {
     const files = { 'a.ps1': 'x\n', 'b.ps1': 'y\n' };
     const lists: string[] = [];
     const { exec, calls } = recording(async (call) => {
       lists.push(await readFile(target(call, '-List'), 'utf8'));
       if (calls.length > 1) return answer(call, RECORDED);
-      return answer(call, '[]', [{ file: 'b.ps1', error: NULL_REFERENCE }]);
+      return answer(call, '[]', [{ file: 'b.ps1', error: RACE }]);
     });
     const findings = await powershell(await infraContext(files, exec));
     expect(lists).toEqual(['a.ps1\nb.ps1\n', 'b.ps1\n']);
     expect(findings).toHaveLength(3);
   });
 
-  it('is a fault naming the file and its whole exception when the retry throws too', async () => {
+  it('is a fault naming the file and its whole exception when every attempt hits it', async () => {
     const { exec, calls } = recording((call) =>
-      answer(call, '[]', [{ file: 'scripts/a.ps1', error: `${NULL_REFERENCE}\n` }]),
+      answer(call, '[]', [{ file: 'scripts/a.ps1', error: `${RACE}\n` }]),
     );
     const ctx = await infraContext({ 'scripts/a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
     const fault = await powershell(ctx).catch((error: unknown) => error);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(PSSA_ATTEMPTS);
     expect(fault).toBeInstanceOf(EngineError);
     expect((fault as Error).message).toBe(
-      `PSScriptAnalyzer threw on a file again on its retry: scripts/a.ps1: ${NULL_LINE}\n\nscripts/a.ps1:\n${NULL_REFERENCE}`,
+      `PSScriptAnalyzer threw on a file on all 3 attempts: scripts/a.ps1: ${NULL_LINE}\n\nscripts/a.ps1:\n${RACE}`,
     );
   });
 
-  it('names every file that threw again on its retry', async () => {
+  it('is a fault at once, without a retry, for any other exception', async () => {
     const both = [
-      {
-        file: 'a.ps1',
-        error:
-          'System.Management.Automation.PipelineStoppedException: The pipeline has been stopped.',
-      },
-      { file: 'b.ps1', error: NULL_REFERENCE },
+      { file: 'a.ps1', error: STOPPED },
+      { file: 'b.ps1', error: RACE },
     ];
-    const { exec } = recording((call) => answer(call, '[]', both));
-    const ctx = await infraContext({ 'a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
+    const warnings: string[] = [];
+    const { exec, calls } = recording((call) => answer(call, '[]', both));
+    const ctx = await warned({ 'a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec, warnings);
     await expect(powershell(ctx)).rejects.toThrow(
-      `PSScriptAnalyzer threw on 2 files again on its retry: a.ps1: ${both[0]?.error ?? ''}; b.ps1: ${NULL_LINE}\n\na.ps1:\n${both[0]?.error ?? ''}\n\nb.ps1:\n${NULL_REFERENCE}`,
+      `PSScriptAnalyzer threw on 2 files: a.ps1: ${STOPPED}; b.ps1: ${NULL_LINE}\n\na.ps1:\n${STOPPED}\n\nb.ps1:\n${RACE}`,
     );
+    expect(calls).toHaveLength(1);
+    expect(warnings).toEqual([]);
+    const other = recording((call) => answer(call, '[]', [{ file: 'a.ps1', error: OTHER_NULL }]));
+    await expect(powershell(await infraContext({ 'a.ps1': 'x\n' }, other.exec))).rejects.toThrow(
+      `PSScriptAnalyzer threw on a file: a.ps1: ${NULL_LINE}`,
+    );
+    expect(other.calls).toHaveLength(1);
+  });
+
+  it('is a fault at once when a retry throws anything but the race', async () => {
+    const { exec, calls } = recording((call) =>
+      answer(call, '[]', [{ file: 'a.ps1', error: calls.length === 1 ? RACE : STOPPED }]),
+    );
+    await expect(powershell(await infraContext({ 'a.ps1': 'x\n' }, exec))).rejects.toThrow(
+      `PSScriptAnalyzer threw on a file on attempt 2: a.ps1: ${STOPPED}`,
+    );
+    expect(calls).toHaveLength(2);
+  });
+
+  it('ends pwsh with exit code 0 only after both files are written', async () => {
+    const { exec } = recording((call) => answer(call, '[]'));
+    const ctx = await infraContext({ 'a.ps1': 'x\n' }, exec);
+    await powershell(ctx);
+    const lines = (await readFile(join(ctx.scratch, 'analyse.ps1'), 'utf8')).trimEnd().split('\n');
+    const exit = lines.indexOf('[System.Environment]::Exit(0)');
+    expect(exit).toBe(lines.length - 1);
+    expect(lines.filter((line) => line.includes('[System.Environment]::Exit'))).toHaveLength(1);
+    const writes = lines.flatMap((line, at) => (line.includes('| Set-Content') ? [at] : []));
+    expect(writes).toHaveLength(2);
+    expect(lines[exit - 1]).toContain('Set-Content -LiteralPath $Failed');
+    expect(lines[exit - 2]).toContain('Set-Content -LiteralPath $Out');
+    expect(lines.indexOf("$ErrorActionPreference = 'Stop'")).toBeGreaterThan(-1);
+    expect(lines.indexOf("$ErrorActionPreference = 'Stop'")).toBeLessThan(writes[0] ?? 0);
   });
 
   it("names each file's exception type and message within the verdict's reason cap", async () => {
@@ -172,7 +245,7 @@ describe('powershell', () => {
         'x\n',
       ]),
     );
-    const failures = Object.keys(files).map((file) => ({ file, error: NULL_REFERENCE }));
+    const failures = Object.keys(files).map((file) => ({ file, error: RACE }));
     const { exec } = recording((call) => answer(call, '[]', failures));
     const fault = await powershell(await infraContext(files, exec)).catch((e: unknown) => e);
     const reason = (fault as Error).message.slice(0, VERDICT_CAPS.reason);
