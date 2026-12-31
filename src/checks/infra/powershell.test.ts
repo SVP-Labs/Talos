@@ -166,26 +166,34 @@ describe('powershell', () => {
     await expect(powershell(again)).rejects.toThrow('PSScriptAnalyzer exited 1:\nCannot find path');
   });
 
-  it('analyses a file again while it hits the race, and keeps every run', async () => {
+  it('analyses a file again while it hits the race, keeps every run, and warns', async () => {
     const files = { 'a.ps1': 'x\n', 'b.ps1': 'y\n' };
     const lists: string[] = [];
+    const warnings: string[] = [];
     const { exec, calls } = recording(async (call) => {
       lists.push(await readFile(target(call, '-List'), 'utf8'));
-      if (calls.length > 1) return answer(call, RECORDED);
+      if (calls.length === PSSA_ATTEMPTS) return answer(call, RECORDED);
       return answer(call, '[]', [{ file: 'b.ps1', error: RACE }]);
     });
-    const findings = await powershell(await infraContext(files, exec));
-    expect(lists).toEqual(['a.ps1\nb.ps1\n', 'b.ps1\n']);
+    const findings = await powershell(await warned(files, exec, warnings));
+    expect(lists).toEqual(['a.ps1\nb.ps1\n', 'b.ps1\n', 'b.ps1\n']);
     expect(findings).toHaveLength(3);
+    const race = "infra/powershell: PSScriptAnalyzer's parameter-lookup race on b.ps1";
+    expect(warnings).toEqual([
+      `${race}, attempt 1 of 3, analysing it again: ${NULL_LINE}`,
+      `${race}, attempt 2 of 3, analysing it again: ${NULL_LINE}`,
+    ]);
   });
 
   it('is a fault naming the file and its whole exception when every attempt hits it', async () => {
+    const warnings: string[] = [];
     const { exec, calls } = recording((call) =>
       answer(call, '[]', [{ file: 'scripts/a.ps1', error: `${RACE}\n` }]),
     );
-    const ctx = await infraContext({ 'scripts/a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
+    const ctx = await warned({ 'scripts/a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec, warnings);
     const fault = await powershell(ctx).catch((error: unknown) => error);
     expect(calls).toHaveLength(PSSA_ATTEMPTS);
+    expect(warnings).toHaveLength(PSSA_ATTEMPTS - 1);
     expect(fault).toBeInstanceOf(EngineError);
     expect((fault as Error).message).toBe(
       `PSScriptAnalyzer threw on a file on all 3 attempts: scripts/a.ps1: ${NULL_LINE}\n\nscripts/a.ps1:\n${RACE}`,
