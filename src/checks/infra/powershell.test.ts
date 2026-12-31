@@ -1,10 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PSSA_TRIES, parsePssa, powershell, pssaSettings } from './powershell.js';
+import { parsePssa, powershell, pssaSettings } from './powershell.js';
 import { infraContext, ok, recording } from './test/context.js';
 import type { Call } from './test/context.js';
 import { EngineError } from '../../core/check.js';
+import { VERDICT_CAPS } from '../../engine/verdict-caps.js';
 import { ExecError } from '../../exec/exec.js';
 import type { ExecResult } from '../../exec/exec.js';
 
@@ -85,6 +86,10 @@ async function answer(call: Call, records: string, failures: unknown[] = []): Pr
   return ok('');
 }
 
+/** What a null reference's `Exception.ToString()` starts with: its type and message. */
+const NULL_LINE =
+  'System.NullReferenceException: Object reference not set to an instance of an object.';
+
 /** A null reference shaped as `Exception.ToString()` prints one: type, message, then stack. */
 const NULL_REFERENCE = [
   'System.NullReferenceException: Object reference not set to an instance of an object.',
@@ -131,20 +136,20 @@ describe('powershell', () => {
     expect(findings).toHaveLength(3);
   });
 
-  it('is a fault naming the file and its whole exception when every try throws', async () => {
+  it('is a fault naming the file and its whole exception when the retry throws too', async () => {
     const { exec, calls } = recording((call) =>
       answer(call, '[]', [{ file: 'scripts/a.ps1', error: `${NULL_REFERENCE}\n` }]),
     );
     const ctx = await infraContext({ 'scripts/a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
     const fault = await powershell(ctx).catch((error: unknown) => error);
-    expect(calls).toHaveLength(PSSA_TRIES);
+    expect(calls).toHaveLength(2);
     expect(fault).toBeInstanceOf(EngineError);
     expect((fault as Error).message).toBe(
-      `PSScriptAnalyzer threw on a file on all ${PSSA_TRIES} tries: scripts/a.ps1:\n${NULL_REFERENCE}`,
+      `PSScriptAnalyzer threw on a file again on its retry: scripts/a.ps1: ${NULL_LINE}\n\nscripts/a.ps1:\n${NULL_REFERENCE}`,
     );
   });
 
-  it('names every file that threw on every try', async () => {
+  it('names every file that threw again on its retry', async () => {
     const both = [
       {
         file: 'a.ps1',
@@ -156,8 +161,22 @@ describe('powershell', () => {
     const { exec } = recording((call) => answer(call, '[]', both));
     const ctx = await infraContext({ 'a.ps1': 'x\n', 'b.ps1': 'y\n' }, exec);
     await expect(powershell(ctx)).rejects.toThrow(
-      `PSScriptAnalyzer threw on 2 files on all ${PSSA_TRIES} tries: a.ps1:\n${both[0]?.error ?? ''}\n\nb.ps1:\n${NULL_REFERENCE}`,
+      `PSScriptAnalyzer threw on 2 files again on its retry: a.ps1: ${both[0]?.error ?? ''}; b.ps1: ${NULL_LINE}\n\na.ps1:\n${both[0]?.error ?? ''}\n\nb.ps1:\n${NULL_REFERENCE}`,
     );
+  });
+
+  it("names each file's exception type and message within the verdict's reason cap", async () => {
+    const files = Object.fromEntries(
+      ['scripts/install/windows/first.ps1', 'scripts/install/windows/second.ps1'].map((f) => [
+        f,
+        'x\n',
+      ]),
+    );
+    const failures = Object.keys(files).map((file) => ({ file, error: NULL_REFERENCE }));
+    const { exec } = recording((call) => answer(call, '[]', failures));
+    const fault = await powershell(await infraContext(files, exec)).catch((e: unknown) => e);
+    const reason = (fault as Error).message.slice(0, VERDICT_CAPS.reason);
+    for (const file of Object.keys(files)) expect(reason).toContain(`${file}: ${NULL_LINE}`);
   });
 
   it('is an engine error when the runner writes failures Talos cannot read', async () => {

@@ -75,13 +75,6 @@ ConvertTo-Json -InputObject $records.ToArray() -Depth 3 | Set-Content -LiteralPa
 ConvertTo-Json -InputObject $failures.ToArray() -Depth 3 | Set-Content -LiteralPath $Failed -Encoding utf8
 `;
 
-/**
- * How many times a file is analysed before its exception counts as a fault. PSScriptAnalyzer
- * 1.25.0 throws at random on files it passes on the next run, and each retry starts a fresh pwsh,
- * so no state from the run that threw carries over.
- */
-export const PSSA_TRIES = 3;
-
 const failure = z.object({ file: z.string(), error: z.string() });
 
 type Failure = z.infer<typeof failure>;
@@ -159,18 +152,27 @@ async function analyse(
   return { findings: parsePssa(records), failures: parseFailures(failed) };
 }
 
-/** A fault for the files that threw on every try, each with its exception whole. */
-function failedEveryTry(failures: readonly Failure[]): EngineError {
-  const each = failures.map((f) => `${f.file}:\n${f.error.trim()}`);
+/** An exception's first line, as `Exception.ToString()` prints it: its type and message. */
+function headline(error: string): string {
+  return (error.trim().split(/\r?\n/)[0] ?? '').trim();
+}
+
+/**
+ * A fault naming each file with its exception's type and message first, so a clipped reason still
+ * says what was thrown where, then each exception whole.
+ */
+function threw(failures: readonly Failure[], when: string): EngineError {
   const which = failures.length === 1 ? 'a file' : `${String(failures.length)} files`;
-  const what = `PSScriptAnalyzer threw on ${which} on all ${String(PSSA_TRIES)} tries`;
-  return new EngineError(`${what}: ${each.join('\n\n')}`);
+  const named = failures.map((f) => `${f.file}: ${headline(f.error)}`).join('; ');
+  const whole = failures.map((f) => `${f.file}:\n${f.error.trim()}`).join('\n\n');
+  return new EngineError(`PSScriptAnalyzer threw on ${which}${when}: ${named}\n\n${whole}`);
 }
 
 /**
  * PSScriptAnalyzer from `tools.lock`, run through pwsh with the settings Talos writes into its
- * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file. Files
- * whose analysis throws are analysed again, up to `PSSA_TRIES` runs in all.
+ * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file. A file
+ * whose analysis throws is analysed once more in a fresh pwsh, which shares no state with the run
+ * that threw, and a file that throws again is a fault.
  */
 export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   const files = powershellFiles(ctx.facts.files);
@@ -178,15 +180,13 @@ export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   const module = await ctx.tools.path('psscriptanalyzer');
   await writeFile(join(ctx.scratch, 'settings.psd1'), pssaSettings());
   await writeFile(join(ctx.scratch, 'analyse.ps1'), PSSA_RUNNER);
-  const findings: Finding[] = [];
-  let pending: readonly string[] = files;
-  let failures: Failure[] = [];
-  for (let tries = 0; tries < PSSA_TRIES && pending.length > 0; tries += 1) {
-    const run = await analyse(ctx, module, pending);
-    findings.push(...run.findings);
-    failures = run.failures;
-    pending = failures.map((f) => f.file);
-  }
-  if (failures.length > 0) throw failedEveryTry(failures);
-  return findings;
+  const first = await analyse(ctx, module, files);
+  if (first.failures.length === 0) return first.findings;
+  const retry = await analyse(
+    ctx,
+    module,
+    first.failures.map((f) => f.file),
+  );
+  if (retry.failures.length > 0) throw threw(retry.failures, ' again on its retry');
+  return [...first.findings, ...retry.findings];
 }
