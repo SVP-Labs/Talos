@@ -41,6 +41,12 @@ export function pssaSettings(): string {
  * `$Out`, each naming the file as listed. A file whose analysis throws goes to `$Failed` with the
  * exception whole (type, message, inner exceptions and stack) and adds no results, so a retry of
  * that file cannot report any twice.
+ *
+ * Every `Invoke-ScriptAnalyzer` opens a pool of PowerShell sessions it never disposes, and after
+ * the parameter-lookup race that pool's foreground threads can keep pwsh alive once the script
+ * ends. So the runner ends the process itself, with exit code 0, only after `Set-Content` has
+ * written and closed both files. Any error before that stops the script under
+ * `$ErrorActionPreference = 'Stop'`, and pwsh exits non-zero.
  */
 const PSSA_RUNNER = String.raw`param(
   [Parameter(Mandatory)][string] $Module,
@@ -73,14 +79,14 @@ foreach ($file in Get-Content -LiteralPath $List) {
 }
 ConvertTo-Json -InputObject $records.ToArray() -Depth 3 | Set-Content -LiteralPath $Out -Encoding utf8
 ConvertTo-Json -InputObject $failures.ToArray() -Depth 3 | Set-Content -LiteralPath $Failed -Encoding utf8
+[System.Environment]::Exit(0)
 `;
 
 /**
- * How many times a file is analysed before its exception counts as a fault. PSScriptAnalyzer
- * 1.25.0 throws at random on files it passes on the next run, and each retry starts a fresh pwsh,
- * so no state from the run that threw carries over.
+ * How many runs a file gets while it throws nothing but the parameter-lookup race: the first and
+ * two retries. Each fresh pwsh hits the race independently of the runs before it.
  */
-export const PSSA_TRIES = 3;
+export const PSSA_ATTEMPTS = 3;
 
 const failure = z.object({ file: z.string(), error: z.string() });
 
@@ -159,18 +165,48 @@ async function analyse(
   return { findings: parsePssa(records), failures: parseFailures(failed) };
 }
 
-/** A fault for the files that threw on every try, each with its exception whole. */
-function failedEveryTry(failures: readonly Failure[]): EngineError {
-  const each = failures.map((f) => `${f.file}:\n${f.error.trim()}`);
+/** An exception's first line, as `Exception.ToString()` prints it: its type and message. */
+function headline(error: string): string {
+  return (error.trim().split(/\r?\n/)[0] ?? '').trim();
+}
+
+/**
+ * Whether an exception is PSScriptAnalyzer's parameter-lookup race rather than a verdict on the
+ * file. Its rules run on worker threads and read `CommandInfo.Parameters` of commands it looked up
+ * in PowerShell sessions of its own. For a cmdlet with dynamic parameters PowerShell hands that
+ * read to the session's own thread through an engine event, and when that hand-off comes back
+ * empty the getter dereferences the missing metadata: a null reference thrown by
+ * `CommandInfo.get_Parameters()` itself, on a file that analyses cleanly in a fresh pwsh. Nothing
+ * else is taken for it.
+ */
+export function isParameterRace(error: string): boolean {
+  const [type, top] = error.trim().split(/\r?\n/);
+  return (
+    type?.startsWith('System.NullReferenceException:') === true &&
+    top?.trim() === 'at System.Management.Automation.CommandInfo.get_Parameters()'
+  );
+}
+
+/**
+ * A fault naming each file with its exception's type and message first, so a clipped reason still
+ * says what was thrown where, then each exception whole.
+ */
+function threw(failures: readonly Failure[], when: string): EngineError {
   const which = failures.length === 1 ? 'a file' : `${String(failures.length)} files`;
-  const what = `PSScriptAnalyzer threw on ${which} on all ${String(PSSA_TRIES)} tries`;
-  return new EngineError(`${what}: ${each.join('\n\n')}`);
+  const named = failures.map((f) => `${f.file}: ${headline(f.error)}`).join('; ');
+  const whole = failures.map((f) => `${f.file}:\n${f.error.trim()}`).join('\n\n');
+  return new EngineError(`PSScriptAnalyzer threw on ${which}${when}: ${named}\n\n${whole}`);
 }
 
 /**
  * PSScriptAnalyzer from `tools.lock`, run through pwsh with the settings Talos writes into its
- * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file. Files
- * whose analysis throws are analysed again, up to `PSSA_TRIES` runs in all.
+ * scratch directory, over every `.ps1`, `.psm1` and `.psd1` but the generated settings file.
+ *
+ * A file whose analysis throws is a fault, but for PSScriptAnalyzer's parameter-lookup race: when
+ * every file that threw hit only that, those files are analysed again in a fresh pwsh, which shares
+ * no state with the run that threw, up to `PSSA_ATTEMPTS` runs in all. Each retry is a warning
+ * naming the file, the attempt and the exception. Any other exception, on any run, is a fault at
+ * once, and so is the race on the last attempt.
  */
 export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   const files = powershellFiles(ctx.facts.files);
@@ -180,13 +216,18 @@ export async function powershell(ctx: CheckContext): Promise<Finding[]> {
   await writeFile(join(ctx.scratch, 'analyse.ps1'), PSSA_RUNNER);
   const findings: Finding[] = [];
   let pending: readonly string[] = files;
-  let failures: Failure[] = [];
-  for (let tries = 0; tries < PSSA_TRIES && pending.length > 0; tries += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     const run = await analyse(ctx, module, pending);
     findings.push(...run.findings);
-    failures = run.failures;
-    pending = failures.map((f) => f.file);
+    if (run.failures.length === 0) return findings;
+    const on = attempt === 1 ? '' : ` on attempt ${String(attempt)}`;
+    if (!run.failures.every((f) => isParameterRace(f.error))) throw threw(run.failures, on);
+    if (attempt >= PSSA_ATTEMPTS) throw threw(run.failures, ` on all ${String(attempt)} attempts`);
+    const of = `attempt ${String(attempt)} of ${String(PSSA_ATTEMPTS)}`;
+    for (const f of run.failures) {
+      const what = `PSScriptAnalyzer's parameter-lookup race on ${f.file}, ${of}`;
+      ctx.log.warn(`infra/powershell: ${what}, analysing it again: ${headline(f.error)}`);
+    }
+    pending = run.failures.map((f) => f.file);
   }
-  if (failures.length > 0) throw failedEveryTry(failures);
-  return findings;
 }
